@@ -1,4 +1,4 @@
-# AP Integration v1.8: Entities, services, card, release
+# AP Integration v1.9: Entities, services, card, release
 
 ## TL;DR
 
@@ -17,6 +17,9 @@ Each block requires the Massimo feature it uses, by name, from `/healthz`.
   the checks of step 3 open
 - release → 0.1.0, beta, a pre-release; Massimo v0.16.0-alpha.1 has
   `features` and the suite passes against it
+- CI's Massimo → `main` no longer; every `release/*` channel but `nightly`,
+  as a matrix, "Tests passed against Massimo" required (#17)
+- a Massimo too old → an open point (D63)
 - the NOTEs of v1.2 to v1.7 → folded in, at the owner's word
 
 ### Blocks
@@ -198,8 +201,9 @@ Apache-2.0; the repository is public.
   the feature `integration: 1.0`, which Massimo then built.
 - **D58-A** (the owner, 2026-11-14).
   A ruleset on `main` requires CI's checks before a merge:
-  hassfest, HACS, ruff and "Tests against Massimo main"; a repository admin
-  may bypass it. As Massimo's "main: checks before merge"; made.
+  hassfest, HACS, ruff and "Tests passed against Massimo" (since #17; until
+  then "Tests against Massimo main"); a repository admin may bypass it.
+  As Massimo's "main: checks before merge"; made.
 - **D59-A** (the owner, 2026-11-14).
   A release signs its `SHA256SUMS` too, with the zip's key:
   `SHA256SUMS.sig` beside it, one check for every file a release carries.
@@ -213,6 +217,19 @@ Apache-2.0; the repository is public.
 - **D62-A** (the owner, 2026-11-14).
   The clone of `distro/devel` on the Pi stays; a `git pull` brings it up to
   date when the trial goes on.
+- **CI's Massimo** (the owner, 2026-11-17; #17).
+  Massimo's `main` may hold untested code: CI tests against every branch
+  and tag under Massimo's `release/` but `release/nightly`, one job for
+  each commit - `release/devel`, `main` once Massimo's CI passed, and
+  `release/alpha`, `beta` and `stable` as they come.
+  A manual run names any ref of Massimo's instead, `main` included.
+  "Tests passed against Massimo" fails unless every job passed; the ruleset
+  (D58-A) and the release require it. A failure against any channel blocks
+  the pull request.
+- **D63, open** (2026-11-17). A floor: the features the integration cannot
+  work without, a repair where a server lacks them, and the oldest Massimo
+  named in `README.md`. Until then the integration leaves out what a
+  server's `features` do not list.
 - **Areas.**
   Every device suggests its room's name as its area, once;
   the areas stay the owner's.
@@ -466,8 +483,9 @@ Where it differs:
 - The zip is signed itself, kept in its branch as `.distro/massimo.zip.sig`,
   so that the site can check a zip it makes again; a release also carries
   `SHA256SUMS` and, since D59-A, `SHA256SUMS.sig`.
-- The tests against Massimo's newest release are a second entry of the test
-  job's matrix, for a tag's run alone.
+- The tests against Massimo's newest release were a second entry of the
+  test job's matrix, for a tag's run alone; since #17, the release channels
+  are the matrix.
 - CI's HACS check keeps `ignore: topics` alone; the contract rose to v1.2.0
   (`tools/`, `site/` and `keys/` among the source directories, the release
   by CI, `tools` linted).
@@ -520,8 +538,9 @@ as step 3.
    `zip_release` and `filename: massimo.zip`;
    the repository's topics; CI's HACS check without `ignore`.
 2. `README.md`: the Marketplace and HACS (Pre-release on, D45).
-3. Massimo's tagged release with `features`, which the tag's tests run
-   against: v0.16.0-alpha.1 (2026-11-15), against which the suite passes.
+3. Massimo's tagged release with `features`: v0.16.0-alpha.1 (2026-11-15),
+   on `release/alpha`, against which the suite passes; a tag's run tests
+   against the release channels as every run does (#17).
 4. The cut of 0.1.0 (D34-A) on a branch, its pull request (D35-A);
    after the merge, the tag pushed at a gate of its own; CI releases.
 5. The catalog pull request's text for the owner.
@@ -540,22 +559,19 @@ Home Assistant starts without `maxcube`; the rooms as in Block 10.
 
 ## Proposed commit message
 
-For this revision, with the retirement of the plans that passed users on
-and polished the setup, and the NOTEs it folds in:
+For this revision, with the retirement of the plan that tested CI against
+Massimo's release channels:
 
 ```
-chore(aps): -OnBehalf, -SetupPolish, +Integration v1.8, -NOTE Integration
+chore(aps): -ServerCompat, +Integration v1.9
 
-Two plans retire, all their work merged; AP Integration reads alone again, its NOTEs and what the two plans built folded in.
+AP ServerCompat retires, its three blocks done; AP Integration takes its open point on a Massimo that is too old.
 
 Key changes:
-- -OnBehalf: its four blocks merged as #14, with its NOTE
-- -SetupPolish: its four blocks merged as #15, its display-name NOTE as #16, with both NOTEs
-- Integration v1.8: Blocks 8 and 9 done, Block 10 resumed with steps 1 and 2 done, Block 11's wait for a Massimo with features over
-- D56 and D57 as since built and superseded; D58 to D62 from their NOTE
-- the nine NOTEs of v1.2 to v1.7 folded in and removed, those of how a run went among them, at the owner's word
+- -ServerCompat: the channel matrix and the documents merged as #17, the ruleset changed to require "Tests passed against Massimo"
+- Integration v1.9: CI's Massimo as #17 made it, D58-A's check renamed, the open point D63 taken over
 
-File-revision-v1: GUIDELINES/wip/2026-11-12_16-45_AP_Integration_entities_services_card_release.md::v1.8::2026-11-17::TL;DR, Discussion, Analysis, Implementation Plan, Proposed commit message, Change History::the NOTEs and the two plans' work folded in
+File-revision-v1: GUIDELINES/wip/2026-11-12_16-45_AP_Integration_entities_services_card_release.md::v1.9::2026-11-17::TL;DR, Discussion, Implementation Plan, Proposed commit message, Change History::CI's Massimo and D63 from AP ServerCompat
 Assisted-by: claude-code:claude-opus-5-5
 ```
 
@@ -633,3 +649,7 @@ Assisted-by: claude-code:claude-opus-5-5
   they differed from their steps; their steps stay in git's history.
   The analysis brought up to date: the features, Home Assistant 2026.11,
   the Pi, the tests' Massimo build and user names.
+- v1.9 (2026-11-17): CI tests against Massimo's release channels (#17),
+  and the ruleset requires "Tests passed against Massimo" (D58-A).
+  Taken over from the plan that made it, which retires: its open point on a
+  Massimo too old, as D63.
