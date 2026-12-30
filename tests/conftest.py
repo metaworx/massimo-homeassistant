@@ -299,3 +299,45 @@ def stream_has_ids(server: Server) -> bool:
     except TimeoutError:
         pass  # the burst ended without an id, and nothing came after it
     return False
+
+
+def has_units(server: Server) -> bool:
+    """Whether the server has heating units (its feature ``units``,
+    Massimo 0.23): the unit tests skip without."""
+    features = http("GET", server.url + "/healthz", None).get("features") or {}  # type: ignore[union-attr]
+    return "units" in features
+
+
+@pytest.fixture
+def units_server(massimo_server: Server, socket_enabled: None) -> Server:
+    """The server, for a test that needs heating units."""
+    if not has_units(massimo_server):
+        pytest.skip("this Massimo has no heating units (the feature units)")
+    return massimo_server
+
+
+def units(server: Server) -> list[dict]:
+    """The heating units as the owner reads them; a source never reads
+    its own."""
+    return http("GET", server.url + "/api/v1/units", server.owner)  # type: ignore[return-value]
+
+
+def unit(server: Server, unit_id: str) -> dict | None:
+    """One unit as the owner reads it, or None where the server has none."""
+    return next((u for u in units(server) if u["id"] == unit_id), None)
+
+
+def set_unit_field(server: Server, unit_id: str, field: str, value: object) -> dict:
+    """A command to a unit as a user with units.control sends it: the
+    command's id and state."""
+    return http("POST", f"{server.url}/api/v1/units/{unit_id}/set", server.owner, {"field": field, "value": value})  # type: ignore[return-value]
+
+
+def run_unit_action(server: Server, unit_id: str, key: str, params: dict | None = None) -> dict:
+    """An action of a unit run as a user with units.control runs it."""
+    return http("POST", f"{server.url}/api/v1/units/{unit_id}/actions/{key}", server.owner, {"params": params or {}})  # type: ignore[return-value]
+
+
+def command(server: Server, command_id: str) -> dict:
+    """A command as the owner reads it: its state and result."""
+    return http("GET", f"{server.url}/api/v1/commands/{command_id}", server.owner)  # type: ignore[return-value]
