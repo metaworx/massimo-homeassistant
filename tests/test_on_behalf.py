@@ -12,7 +12,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry, MockUs
 
 from custom_components.massimo.const import DOMAIN
 
-from .conftest import INSTANCE, Server, http, integration_users, register, rooms
+from .conftest import INSTANCE, Server, http, integration_users, owner_http, register, rooms
 from .test_entities import _entity, _setup, _unload
 from .test_rooms import SCHLAFEN, _climate
 
@@ -106,7 +106,7 @@ async def test_another_installation_is_accepted_first(
     with pytest.raises(HomeAssistantError) as refused:
         await _unlock(hass, lock, Context())
     assert refused.value.translation_key == "refused_instance_pending"
-    http("POST", f"{massimo_server.url}/api/v1/integrations/{uuid}/accept-instance", massimo_server.owner, {})
+    owner_http("POST", f"{massimo_server.url}/api/v1/integrations/{uuid}/accept-instance", massimo_server.owner, {})
     await _unlock(hass, lock, Context())
     assert _issue(hass, "instance_pending", entry) is None
     await _unload(hass, entry)

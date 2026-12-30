@@ -28,6 +28,7 @@ import secrets
 import shutil
 import subprocess
 import time
+import urllib.error
 import urllib.request
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -98,6 +99,32 @@ def http(
     with urllib.request.urlopen(req, timeout=130) as resp:
         raw = resp.read()
     return json.loads(raw) if raw else None
+
+
+# The owner's password on a server that asks for one, by the server's
+# address: made when it first asks, never written anywhere.
+_PASSWORDS: dict[str, str] = {}
+
+
+def owner_http(method: str, url: str, owner: str, body: object | None = None) -> object:
+    """A request of the owner's that gives access, such as approving an
+    integration: a newer Massimo asks for the owner's password with it
+    (its docs/api-v1.md, "The password asked again"), so the owner is given
+    a first password, which asks nothing, and the request goes again with
+    a proof of it; an older Massimo just answers."""
+    try:
+        return http(method, url, owner, body)
+    except urllib.error.HTTPError as err:
+        answer = json.loads(err.read() or b"{}") if err.code == 403 else {}
+        if answer.get("code") != "password_needed":
+            raise
+    base, user = url.split("/api/")[0], answer["params"]["user"]
+    if base not in _PASSWORDS:
+        _PASSWORDS[base] = secrets.token_urlsafe(18)
+        http("PUT", f"{base}/api/v1/users/{user}", owner, {"password": _PASSWORDS[base]})
+    login = {"user": user, "password": _PASSWORDS[base], "purpose": "proof"}
+    proof = http("POST", base + "/api/v1/login", None, login)["proof"]  # type: ignore[index]
+    return http(method, url, owner, body, {"X-Massimo-Password-Proof": proof})
 
 
 @pytest.fixture(scope="session")
@@ -224,7 +251,7 @@ def register(url: str, owner: str, name: str, instance: str = INSTANCE) -> tuple
         {"kind": "homeassistant", "name": name, "instance_id": instance, "url": "", "version": "test"},
     )
     uuid, code = request["id"], request["code"]  # type: ignore[index]
-    http("POST", f"{url}/api/v1/integrations/{uuid}/approve", owner, {})
+    owner_http("POST", f"{url}/api/v1/integrations/{uuid}/approve", owner, {})
     collected = http("GET", f"{url}/api/v1/integrations/requests/{uuid}?code={code}", None)
     return collected["key"], uuid  # type: ignore[index]
 
