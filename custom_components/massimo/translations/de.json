@@ -101,12 +101,12 @@
         },
         "entities": {
           "title": "Entitäten",
-          "description": "Jede Entität wird ein Feld der Einheit in Massimo, gruppiert nach ihrem Gerät.",
+          "description": "Jede Entität wird ein Feld der Einheit in Massimo, gruppiert nach ihrem Gerät, und jede Taste eine Aktion.",
           "data": {
             "entities": "Entitäten"
           },
           "data_description": {
-            "entities": "Sensoren und Binärsensoren werden gezeigt; Auswahlen, Schalter, Zahlen, Daten und Texte lassen sich auch aus Massimo einstellen."
+            "entities": "Sensoren und Binärsensoren werden gezeigt; Auswahlen, Schalter, Zahlen, Daten und Texte lassen sich auch aus Massimo einstellen; eine Taste wird eine Aktion."
           }
         },
         "roles": {
@@ -128,6 +128,54 @@
           "data_description": {
             "read_only": "Felder, die Massimo zeigt und seine Benutzer nicht einstellen können."
           }
+        },
+        "actions": {
+          "title": "Aktionen",
+          "description": "Eine Aktion ist etwas, das Massimos Benutzer an der Einheit auslösen können. Jede Taste unter den Entitäten ist bereits eine ({count}). Du kannst einen Dienst oder ein Skript hinzufügen und wählen, welche seiner Felder die Person in Massimo ausfüllt.\n\nBisher hinzugefügt: {actions}",
+          "menu_options": {
+            "action": "Dienst oder Skript hinzufügen",
+            "remove_action": "Hinzugefügte Aktionen entfernen",
+            "finish": "Abschliessen"
+          }
+        },
+        "action": {
+          "title": "Aktion",
+          "description": "Der Dienst oder das Skript, das Massimos Benutzer auslösen können, und was es immer erhält.",
+          "data": {
+            "name": "Name",
+            "service": "Dienst oder Skript",
+            "target": "Entität, auf die es wirkt",
+            "data": "Feste Daten",
+            "confirm": "Vor dem Auslösen fragen",
+            "key": "Schlüssel"
+          },
+          "data_description": {
+            "name": "Der Name der Aktion in Massimo.",
+            "service": "Wie in einer Automation, etwa script.hot_water_once.",
+            "target": "Nur für einen Dienst, der auf eine Entität wirkt.",
+            "data": "Die Felder, die immer denselben Wert erhalten. Die übrigen lassen sich im nächsten Schritt der Person in Massimo überlassen.",
+            "confirm": "Massimo lässt seinen Benutzer bestätigen, bevor es die Aktion sendet.",
+            "key": "Der Name, unter dem Massimo die Aktion kennt: Kleinbuchstaben, Ziffern und _ . : -. Bleibt er leer, wird er aus dem Namen gebildet."
+          }
+        },
+        "action_params": {
+          "title": "Parameter von {name}",
+          "description": "Die Felder von {service}, die die Person in Massimo jedes Mal ausfüllt. Massimo verlangt jedes von ihnen. Ein Feld, das weder hier gewählt ist noch einen festen Wert hat, fehlt im Aufruf.",
+          "data": {
+            "params": "Aus Massimo ausgefüllt"
+          },
+          "data_description": {
+            "params": "Zahlen, Auswahlen einer Option, Schalter, Texte und Daten lassen sich ausfüllen; andere Felder brauchen einen festen Wert."
+          }
+        },
+        "remove_action": {
+          "title": "Aktionen entfernen",
+          "data": {
+            "actions": "Zu entfernende Aktionen"
+          },
+          "data_description": {
+            "actions": "Eine Taste wird entfernt, indem man sie aus den Entitäten der Einheit nimmt."
+          }
         }
       },
       "error": {
@@ -135,7 +183,13 @@
         "too_many_entities": "Eine Einheit hat höchstens 200 Felder.",
         "no_unique_id": "Eine der Entitäten hat keine eindeutige ID, sodass Home Assistant sie nicht führt.",
         "own_entity": "Massimos eigene Entitäten sind keine Heizeinheit.",
-        "role_twice": "Eine Entität hat zwei Rollen; ein Feld hat eine."
+        "role_twice": "Eine Entität hat zwei Rollen; ein Feld hat eine.",
+        "no_name": "Gib der Aktion einen Namen.",
+        "no_service": "Home Assistant hat keinen solchen Dienst und kein solches Skript.",
+        "bad_key": "Ein Schlüssel besteht aus 1 bis 128 Kleinbuchstaben, Ziffern und _ . : -.",
+        "key_taken": "Eine andere Aktion dieser Einheit hat diesen Schlüssel.",
+        "bad_data": "Die festen Daten sind eine Liste von Feldern und ihren Werten.",
+        "too_many_params": "Eine Aktion hat höchstens 10 Parameter."
       },
       "abort": {
         "not_loaded": "Der Massimo-Eintrag ist nicht geladen.",

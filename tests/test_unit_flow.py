@@ -67,6 +67,8 @@ async def test_a_unit_is_added_and_changed(hass: HomeAssistant, units_server: Se
     # is the one field that can be set.
     assert set(_fields(result)) == {*ROLES, "read_only"}
     result = await _next(hass, result, {"mode": mode.entity_id, "fault": fault.entity_id})
+    assert result["type"] is FlowResultType.MENU and result["menu_options"] == ["action", "finish"]
+    result = await _next(hass, result, {"next_step_id": "finish"})
     assert result["type"] is FlowResultType.CREATE_ENTRY and result["title"] == "Pellet boiler"
     await hass.async_block_till_done()
 
@@ -83,6 +85,7 @@ async def test_a_unit_is_added_and_changed(hass: HomeAssistant, units_server: Se
     assert set(_default(result, "entities")) == {mode.entity_id, flow.entity_id, fault.entity_id}
     result = await _next(hass, result, {"entities": [mode.entity_id, flow.entity_id]})
     result = await _next(hass, result, {"outside_temp": flow.entity_id, "read_only": [mode.entity_id]})
+    result = await _next(hass, result, {"next_step_id": "finish"})
     assert result["type"] is FlowResultType.ABORT and result["reason"] == "reconfigure_successful"
     await hass.async_block_till_done()
 
@@ -112,6 +115,7 @@ async def test_what_is_no_unit_is_said(hass: HomeAssistant, units_server: Server
     result = await _next(hass, result, {"activity": state.entity_id, "state": state.entity_id})
     assert result["errors"] == {"base": "role_twice"}
     result = await _next(hass, result, {"state": state.entity_id})
+    result = await _next(hass, result, {"next_step_id": "finish"})
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 

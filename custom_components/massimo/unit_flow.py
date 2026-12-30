@@ -4,7 +4,9 @@ The owner names the unit and picks the entities Massimo is to show, from
 any device: a heat source is often several devices in Home Assistant. Then
 the roles, by which Massimo knows the operating mode or the fault among
 the fields, and which of the fields that can be set Massimo's users may not
-set.
+set. Last come the unit's actions: a button among the entities is one by
+itself, and the owner may add services and scripts, with the fields of
+theirs that the person in Massimo fills in.
 
 A unit is added only where Massimo has heating units (its feature
 ``units``, Massimo 0.23) and the entry's key is a registered
@@ -25,16 +27,31 @@ from homeassistant.helpers import selector
 
 from .const import DOMAIN
 from .units import (
+    BUTTON_DOMAINS,
+    CONF_ACTIONS,
+    CONF_CONFIRM,
+    CONF_DATA,
     CONF_ENTITIES,
     CONF_ENTITY,
+    CONF_KEY,
     CONF_KIND,
+    CONF_PARAMS,
     CONF_ROLE,
+    CONF_SERVICE,
+    CONF_TARGET,
     CONF_WRITABLE,
-    FIELD_DOMAINS,
+    ENTITY_DOMAINS,
     KIND,
+    MAX_ACTIONS,
     MAX_FIELDS,
+    MAX_PARAMS,
     ROLES,
+    async_services,
     field_type,
+    make_key,
+    param,
+    service_fields,
+    valid_key,
 )
 
 CONF_DEVICES = "devices"
@@ -56,10 +73,16 @@ class UnitSubentryFlow(ConfigSubentryFlow):
     roles: dict[str, str]
     read_only: set[str]
     kept: dict[str, Any]
+    # The fields as the roles' step left them, the actions of the owner's
+    # making, and the one being added.
+    fields: list[dict[str, Any]]
+    actions: list[dict[str, Any]]
+    action: dict[str, Any]
 
     def _start(self) -> SubentryFlowResult | None:
         """The abort where Massimo would take no unit of this entry."""
         self.entities, self.roles, self.read_only, self.kept = [], {}, set(), {}
+        self.fields, self.actions, self.action = [], [], {}
         entry = self._get_entry()
         if entry.state is not ConfigEntryState.LOADED:
             return self.async_abort(reason=NOT_LOADED)
@@ -82,6 +105,7 @@ class UnitSubentryFlow(ConfigSubentryFlow):
         registry = er.async_get(self.hass)
         self.name = subentry.title
         self.kept = dict(subentry.data)
+        self.actions = [dict(action) for action in subentry.data.get(CONF_ACTIONS) or []]
         for conf in subentry.data.get(CONF_ENTITIES) or []:
             if (entry := registry.entities.get_entry(conf.get(CONF_ENTITY, ""))) is None:
                 continue
@@ -114,7 +138,7 @@ class UnitSubentryFlow(ConfigSubentryFlow):
             for entry in er.async_entries_for_device(registry, device):
                 problem = (entry.device_class or entry.original_device_class) == "problem"
                 if (
-                    entry.domain in FIELD_DOMAINS
+                    entry.domain in ENTITY_DOMAINS
                     and entry.platform != DOMAIN
                     and (entry.entity_category is None or problem)
                 ):
@@ -129,7 +153,7 @@ class UnitSubentryFlow(ConfigSubentryFlow):
             if not (errors := self._check_entities()):
                 return await self.async_step_roles()
         entities = selector.EntitySelector(
-            selector.EntitySelectorConfig(multiple=True, filter=[{"domain": sorted(FIELD_DOMAINS)}])
+            selector.EntitySelectorConfig(multiple=True, filter=[{"domain": sorted(ENTITY_DOMAINS)}])
         )
         fields: dict[Any, Any] = {probatio.Required(CONF_ENTITIES, default=self.entities): entities}
         return self.async_show_form(step_id="entities", data_schema=probatio.Schema(fields), errors=errors)
@@ -162,16 +186,15 @@ class UnitSubentryFlow(ConfigSubentryFlow):
             else:
                 by_entity = {entity_id: role for role, entity_id in chosen.items()}
                 read_only = set(user_input.get(CONF_READ_ONLY) or [])
-                return self._done(
-                    [
-                        {
-                            CONF_ENTITY: entry.id,
-                            CONF_ROLE: by_entity.get(entry.entity_id),
-                            CONF_WRITABLE: entry.entity_id not in read_only,
-                        }
-                        for entry in entries
-                    ]
-                )
+                self.fields = [
+                    {
+                        CONF_ENTITY: entry.id,
+                        CONF_ROLE: by_entity.get(entry.entity_id),
+                        CONF_WRITABLE: entry.entity_id not in read_only,
+                    }
+                    for entry in entries
+                ]
+                return await self.async_step_actions()
         by_id = {entry.id: entry.entity_id for entry in entries}
         fields: dict[Any, Any] = {}
         for role, fitting in ROLES.items():
@@ -190,10 +213,143 @@ class UnitSubentryFlow(ConfigSubentryFlow):
             )
         return self.async_show_form(step_id="roles", data_schema=probatio.Schema(fields), errors=errors)
 
-    def _done(self, entities: list[dict[str, Any]]) -> SubentryFlowResult:
+    async def async_step_actions(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        """The unit's actions: add one, remove some, or finish. A button
+        among the entities is an action by itself."""
+        options = ["finish"]
+        if self._buttons() + len(self.actions) < MAX_ACTIONS:
+            options.insert(0, "action")
+        if self.actions:
+            options.insert(-1, "remove_action")
+        names = [str(action.get(CONF_NAME) or action[CONF_KEY]) for action in self.actions]
+        return self.async_show_menu(
+            step_id="actions",
+            menu_options=options,
+            description_placeholders={"count": str(self._buttons()), "actions": ", ".join(names) or "–"},
+        )
+
+    def _buttons(self) -> int:
+        return sum(entity_id.partition(".")[0] in BUTTON_DOMAINS for entity_id in self.entities)
+
+    async def async_step_action(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        """An action of the owner's making: a service or a script, what
+        it acts on, and the data it always gets."""
+        errors: dict[str, str] = {}
+        registry = er.async_get(self.hass)
+        if user_input is not None:
+            name = (user_input.get(CONF_NAME) or "").strip()
+            service = (user_input.get(CONF_SERVICE) or "").strip().lower()
+            taken = {action[CONF_KEY] for action in self.actions}
+            key = (user_input.get(CONF_KEY) or "").strip() or make_key(name, taken)
+            target = registry.async_get(user_input[CONF_TARGET]) if user_input.get(CONF_TARGET) else None
+            data = user_input.get(CONF_DATA) or {}
+            domain, _, called = service.partition(".")
+            if not name:
+                errors[CONF_NAME] = "no_name"
+            elif not called or not self.hass.services.has_service(domain, called):
+                errors[CONF_SERVICE] = "no_service"
+            elif not valid_key(key):
+                errors[CONF_KEY] = "bad_key"
+            elif key in taken:
+                errors[CONF_KEY] = "key_taken"
+            elif user_input.get(CONF_TARGET) and target is None:
+                errors[CONF_TARGET] = "no_unique_id"
+            elif not isinstance(data, dict):
+                errors[CONF_DATA] = "bad_data"
+            else:
+                self.action = {
+                    CONF_KEY: key,
+                    CONF_NAME: name,
+                    CONF_CONFIRM: bool(user_input.get(CONF_CONFIRM)),
+                    CONF_SERVICE: service,
+                    CONF_TARGET: target.id if target else None,
+                    CONF_DATA: data,
+                    CONF_PARAMS: [],
+                }
+                return await self.async_step_action_params()
+        services = sorted(
+            f"{domain}.{service}"
+            for domain, services in self.hass.services.async_services().items()
+            for service in services
+        )
+        fields: dict[Any, Any] = {
+            probatio.Required(CONF_NAME): str,
+            probatio.Required(CONF_SERVICE): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=services, custom_value=True, mode=selector.SelectSelectorMode.DROPDOWN
+                )
+            ),
+            probatio.Optional(CONF_TARGET): selector.EntitySelector(),
+            probatio.Optional(CONF_DATA): selector.ObjectSelector(),
+            probatio.Optional(CONF_CONFIRM, default=False): bool,
+            probatio.Optional(CONF_KEY): str,
+        }
+        schema = self.add_suggested_values_to_schema(probatio.Schema(fields), user_input or {})
+        return self.async_show_form(step_id="action", data_schema=schema, errors=errors)
+
+    async def _offered(self) -> dict[str, str]:
+        """The fields of the action's service that the person in Massimo
+        can fill in, with their names: those the owner gave no fixed
+        value, and whose selector Massimo has a type for."""
+        service = self.action[CONF_SERVICE]
+        described = (await async_services(self.hass, [service])).get(service)
+        return {
+            name: str(spec.get("name") or name)
+            for name, spec in service_fields(described).items()
+            if name not in self.action[CONF_DATA] and param(name, spec) is not None
+        }
+
+    async def async_step_action_params(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        """Which fields of the service the person in Massimo fills in; a
+        service without such a field has none to choose."""
+        offered = await self._offered()
+        errors: dict[str, str] = {}
+        if user_input is not None or not offered:
+            params = [name for name in (user_input or {}).get(CONF_PARAMS) or [] if name in offered]
+            if len(params) > MAX_PARAMS:
+                errors[CONF_PARAMS] = "too_many_params"
+            else:
+                self.actions.append(self.action | {CONF_PARAMS: params})
+                self.action = {}
+                return await self.async_step_actions()
+        options = [selector.SelectOptionDict(value=name, label=label) for name, label in offered.items()]
+        fields: dict[Any, Any] = {
+            probatio.Optional(CONF_PARAMS, default=[]): selector.SelectSelector(
+                selector.SelectSelectorConfig(options=options, multiple=True)
+            )
+        }
+        return self.async_show_form(
+            step_id="action_params",
+            data_schema=probatio.Schema(fields),
+            errors=errors,
+            description_placeholders={"name": self.action[CONF_NAME], "service": self.action[CONF_SERVICE]},
+        )
+
+    async def async_step_remove_action(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        """Take actions of the owner's making away."""
+        if user_input is not None:
+            gone = set(user_input.get(CONF_ACTIONS) or [])
+            self.actions = [action for action in self.actions if action[CONF_KEY] not in gone]
+            return await self.async_step_actions()
+        options = [
+            selector.SelectOptionDict(value=action[CONF_KEY], label=str(action.get(CONF_NAME) or action[CONF_KEY]))
+            for action in self.actions
+        ]
+        fields: dict[Any, Any] = {
+            probatio.Optional(CONF_ACTIONS, default=[]): selector.SelectSelector(
+                selector.SelectSelectorConfig(options=options, multiple=True)
+            )
+        }
+        return self.async_show_form(step_id="remove_action", data_schema=probatio.Schema(fields))
+
+    async def async_step_finish(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         """The unit made, or changed without reloading the entry: the
         exporter takes it up."""
-        data = self.kept | {CONF_KIND: self.kept.get(CONF_KIND) or KIND, CONF_ENTITIES: entities}
+        data = self.kept | {
+            CONF_KIND: self.kept.get(CONF_KIND) or KIND,
+            CONF_ENTITIES: self.fields,
+            CONF_ACTIONS: self.actions,
+        }
         if self.source == SOURCE_RECONFIGURE:
             return self.async_update_and_abort(
                 self._get_entry(), self._get_reconfigure_subentry(), title=self.name, data=data

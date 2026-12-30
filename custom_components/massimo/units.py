@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -31,7 +32,10 @@ from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, STATE_UN
 from homeassistant.core import HomeAssistant, State, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import service as service_helper
 from homeassistant.helpers import translation
+
+from .const import LOGGER
 
 # The subentry's type and the members of its data.
 SUBENTRY_UNIT: Final = "unit"
@@ -85,6 +89,25 @@ WRITE_DOMAINS: Final = frozenset(
     {"select", "input_select", "switch", "input_boolean", "number", "input_number", "date", "text", "input_text"}
 )
 FIELD_DOMAINS: Final = READ_DOMAINS | WRITE_DOMAINS
+# The domains whose entities are an action without parameters, and every
+# domain the owner may pick an entity of.
+BUTTON_DOMAINS: Final = frozenset({"button", "input_button"})
+ENTITY_DOMAINS: Final = FIELD_DOMAINS | BUTTON_DOMAINS
+
+# An action of the owner's making, in a unit's data: a service or a
+# script, its target and fixed data, and the fields of the service that
+# the person in Massimo fills in.
+CONF_ACTIONS: Final = "actions"
+CONF_KEY: Final = "key"
+CONF_NAME: Final = "name"
+CONF_CONFIRM: Final = "confirm"
+CONF_SERVICE: Final = "service"
+CONF_TARGET: Final = "target"
+CONF_DATA: Final = "data"
+CONF_PARAMS: Final = "params"
+MAX_PARAMS: Final = 10
+MAX_KEY: Final = 128
+_KEY: Final = re.compile(r"[a-z0-9_.:-]+")
 
 # Why a description is not sent (check).
 TOO_MANY_FIELDS: Final = "fields"
@@ -123,6 +146,21 @@ def clean(text: str) -> str:
     """A text as a label may be: the characters Massimo refuses as spaces,
     and no longer than a label."""
     return cut("".join(" " if _refused(char) else char for char in text).strip())
+
+
+def valid_key(key: str) -> bool:
+    """Whether Massimo takes a text as a key."""
+    return bool(_KEY.fullmatch(key)) and len(key) <= MAX_KEY and key not in (".", "..")
+
+
+def make_key(text: str, taken: set[str] | frozenset[str] = frozenset()) -> str:
+    """A key Massimo takes, made from a name, and none of those taken."""
+    base = re.sub(r"[^a-z0-9_.:-]+", "_", text.lower()).strip("_.")[: MAX_KEY - 4] or "x"
+    key, count = base, 1
+    while key in taken:
+        count += 1
+        key = f"{base}_{count}"
+    return key
 
 
 def _plain_option(option: str) -> bool:
@@ -423,6 +461,149 @@ def field_type(hass: HomeAssistant, entity: str) -> tuple[str, bool] | None:
     return (part.field["type"], part.write is not None) if part else None
 
 
+def param(name: str, described: Mapping[str, Any], lang: str = "en") -> dict[str, Any] | None:
+    """A service's field as an action's parameter, without its key, or
+    None where the person in Massimo cannot fill it in: a number, a select
+    of one fixed option, a boolean, a text or a date can be, and a field
+    inside a section, or with any other selector, cannot."""
+    selector = described.get("selector")
+    if not isinstance(selector, Mapping) or len(selector) != 1:
+        return None
+    ((sort, config),) = selector.items()
+    config = config if isinstance(config, Mapping) else {}
+    out: dict[str, Any] = {"labels": {lang: clean(str(described.get("name") or name)) or name}}
+    if sort == "number":
+        out["type"] = NUMBER
+        low, high = _number(config.get("min")), _number(config.get("max"))
+        if low is not None and high is not None and low > high:
+            low = high = None
+        if low is not None:
+            out["min"] = low
+        if high is not None:
+            out["max"] = high
+        step = _number(config.get("step", 1))
+        if step is not None and step > 0 and abs((low or 0) / step - round((low or 0) / step)) < 1e-6:
+            out["step"] = step
+        if unit := config.get("unit_of_measurement"):
+            out["unit"] = clean(str(unit))
+    elif sort == "select":
+        if config.get("multiple") or config.get("custom_value"):
+            return None
+        options = []
+        for option in config.get("options") or []:
+            value = str(option.get("value") if isinstance(option, Mapping) else option)
+            label = clean(str(option.get("label") or value)) if isinstance(option, Mapping) else None
+            options.append({"value": value} | ({"labels": {lang: label}} if label and label != value else {}))
+        values = [option["value"] for option in options]
+        if not values or len(values) > MAX_OPTIONS or len(set(values)) != len(values):
+            return None
+        if not all(_plain_option(value) for value in values):
+            return None
+        out |= {"type": ENUM, "options": options}
+    elif sort == "boolean":
+        out["type"] = BOOL
+    elif sort == "text":
+        if config.get("multiple"):
+            return None
+        out["type"] = TEXT
+    elif sort == "date":
+        out["type"] = DATE
+    else:
+        return None
+    return out
+
+
+def _whole(spec: Mapping[str, Any]) -> bool:
+    """Whether a number parameter counts in whole numbers, so that the
+    service gets 55 and not 55.0."""
+    return spec.get("type") == NUMBER and float(spec.get("step") or 0).is_integer() and "step" in spec
+
+
+def service_fields(described: Mapping[str, Any] | None) -> dict[str, Mapping[str, Any]]:
+    """A service's fields by name, those inside a section left out."""
+    fields = (described or {}).get("fields") or {}
+    return {str(name): spec for name, spec in fields.items() if isinstance(spec, Mapping) and "fields" not in spec}
+
+
+async def async_services(hass: HomeAssistant, names: Any) -> dict[str, dict[str, Any]]:
+    """Home Assistant's descriptions of the services named
+    (``domain.service``), those it has none of left out."""
+    wanted = {str(name) for name in names if name}
+    if not wanted:
+        return {}
+    try:
+        described = await service_helper.async_get_all_descriptions(hass)
+    except Exception as err:  # noqa: BLE001 - whatever keeps Home Assistant from describing its services
+        LOGGER.warning("Home Assistant's services could not be described, so no action has parameters: %r", err)
+        described = {}
+    out = {}
+    for name in wanted:
+        domain, _, service = name.partition(".")
+        if hass.services.has_service(domain, service):
+            out[name] = dict(described.get(domain, {}).get(service) or {})
+    return out
+
+
+def action_services(data: Mapping[str, Any]) -> set[str]:
+    """The services a unit's actions call."""
+    return {str(conf.get(CONF_SERVICE)) for conf in data.get(CONF_ACTIONS) or [] if conf.get(CONF_SERVICE)}
+
+
+def _action(
+    hass: HomeAssistant,
+    conf: Mapping[str, Any],
+    lang: str,
+    services: Mapping[str, Mapping[str, Any]],
+    notes: list[str],
+) -> Action | None:
+    """An action of the owner's making, or None, with a note, where it
+    cannot be run now: its service or its target is gone, or a parameter
+    is no longer one."""
+    key, name = str(conf.get(CONF_KEY) or ""), str(conf.get(CONF_SERVICE) or "")
+    domain, _, service = name.partition(".")
+    if not valid_key(key):
+        notes.append(f"action {key!r}: no key Massimo takes")
+        return None
+    if name not in services:
+        notes.append(f"action {key}: the service {name} is not there")
+        return None
+    entity_id = None
+    if target := conf.get(CONF_TARGET):
+        if (entry := er.async_get(hass).entities.get_entry(target)) is None:
+            notes.append(f"action {key}: its target is gone")
+            return None
+        entity_id = entry.entity_id
+    fields = service_fields(services[name])
+    params: list[dict[str, Any]] = []
+    names: dict[str, str] = {}
+    whole: set[str] = set()
+    for field_name in list(conf.get(CONF_PARAMS) or [])[:MAX_PARAMS]:
+        spec = param(field_name, fields[field_name], lang) if field_name in fields else None
+        if spec is None:
+            notes.append(f"action {key}: {field_name} cannot be a parameter")
+            return None
+        param_key = field_name if valid_key(field_name) else make_key(field_name, set(names) | set(fields))
+        names[param_key] = field_name
+        if _whole(spec):
+            whole.add(param_key)
+        params.append({"key": param_key} | spec)
+    fixed = dict(conf.get(CONF_DATA) or {})
+
+    def call(given: dict[str, Any]) -> Call:
+        data = dict(fixed)
+        for param_key, value in given.items():
+            if param_key in names:
+                data[names[param_key]] = int(value) if param_key in whole and float(value).is_integer() else value
+        return Call(domain, service, data, entity_id)
+
+    described: dict[str, Any] = {"key": key, "labels": {lang: clean(str(conf.get(CONF_NAME) or key)) or key}}
+    if conf.get(CONF_CONFIRM):
+        described["confirm"] = True
+    if params:
+        described["params"] = params
+    return Action(key, described, call, entity_id)
+
+
 async def async_translations(hass: HomeAssistant, data: Mapping[str, Any]) -> dict[str, dict[str, str]]:
     """Home Assistant's texts for a unit's entities, by each language
     Massimo keeps labels in: the entities' names and their states'."""
@@ -450,8 +631,13 @@ def build(
     data: Mapping[str, Any],
     translations: Mapping[str, Mapping[str, str]] | None = None,
     previous: Unit | None = None,
+    services: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> Unit:
     """A unit from its subentry's title and data, as the entities are now.
+
+    ``services`` are Home Assistant's descriptions of the services the
+    unit's actions call (async_services); an action whose service is not
+    among them is left out, with a note.
 
     An entity that is unavailable has lost what it offers, its options and
     its unit of measure: its field stays as ``previous``, the unit built
@@ -461,9 +647,9 @@ def build(
     A description over Massimo's 64 KiB is built again with the labels of
     its own language alone before it counts as too large.
     """
-    unit = _build(hass, key, title, data, translations or {}, previous)
+    unit = _build(hass, key, title, data, translations or {}, previous, services or {})
     if translations and check(unit.description) == TOO_LARGE:
-        unit = _build(hass, key, title, data, {}, previous)
+        unit = _build(hass, key, title, data, {}, previous, services or {})
     unit.problem = check(unit.description)
     return unit
 
@@ -475,6 +661,7 @@ def _build(
     data: Mapping[str, Any],
     translations: Mapping[str, Mapping[str, str]],
     previous: Unit | None,
+    services: Mapping[str, Mapping[str, Any]],
 ) -> Unit:
     entities, devices = er.async_get(hass), dr.async_get(hass)
     lang = description_language(hass.config.language)
@@ -488,6 +675,15 @@ def _build(
             unit.notes.append(f"{conf.get(CONF_ENTITY)}: the entity is gone")
             continue
         state = hass.states.get(entry.entity_id)
+        if entry.domain in BUTTON_DOMAINS:
+            # A button is an action without parameters: its press.
+            unit.actions[entry.id] = Action(
+                entry.id,
+                {"key": entry.id, "labels": _names(entry, state, lang, translations)},
+                lambda given, domain=entry.domain, entity_id=entry.entity_id: Call(domain, "press", {}, entity_id),
+                entry.entity_id,
+            )
+            continue
         before = previous.parts.get(entry.id) if previous else None
         if before is not None and (state is None or state.state == STATE_UNAVAILABLE):
             kept = {name: value for name, value in before.field.items() if name not in ("writable", "role", "group")}
@@ -516,6 +712,10 @@ def _build(
             )
         unit.parts[part.key] = part
         fields.append(described)
+    for conf in data.get(CONF_ACTIONS) or []:
+        action = _action(hass, conf, lang, services, unit.notes)
+        if action is not None and action.key not in unit.actions:
+            unit.actions[action.key] = action
     unit.description = {
         "kind": data.get(CONF_KIND) or KIND,
         "lang": lang,

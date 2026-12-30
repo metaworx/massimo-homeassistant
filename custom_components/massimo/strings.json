@@ -101,12 +101,12 @@
         },
         "entities": {
           "title": "Entities",
-          "description": "Each entity becomes a field of the unit in Massimo, grouped by its device.",
+          "description": "Each entity becomes a field of the unit in Massimo, grouped by its device, and each button an action.",
           "data": {
             "entities": "Entities"
           },
           "data_description": {
-            "entities": "Sensors and binary sensors are shown; selects, switches, numbers, dates and texts can also be set from Massimo."
+            "entities": "Sensors and binary sensors are shown; selects, switches, numbers, dates and texts can also be set from Massimo; a button becomes an action."
           }
         },
         "roles": {
@@ -128,6 +128,54 @@
           "data_description": {
             "read_only": "Fields that Massimo shows and its users cannot set."
           }
+        },
+        "actions": {
+          "title": "Actions",
+          "description": "An action is something Massimo's users can start at the unit. Each button among the entities is one already ({count}). You can add a service or a script, and choose which of its fields the person in Massimo fills in.\n\nAdded so far: {actions}",
+          "menu_options": {
+            "action": "Add a service or a script",
+            "remove_action": "Remove added actions",
+            "finish": "Finish"
+          }
+        },
+        "action": {
+          "title": "Action",
+          "description": "The service or script that Massimo's users can start, and what it always gets.",
+          "data": {
+            "name": "Name",
+            "service": "Service or script",
+            "target": "Entity it acts on",
+            "data": "Fixed data",
+            "confirm": "Ask before it starts",
+            "key": "Key"
+          },
+          "data_description": {
+            "name": "The action's name in Massimo.",
+            "service": "As in an automation, such as script.hot_water_once.",
+            "target": "Only for a service that acts on an entity.",
+            "data": "The fields that always get the same value. The others can be left to the person in Massimo in the next step.",
+            "confirm": "Massimo asks its user to confirm before it sends the action.",
+            "key": "The name by which Massimo knows the action: small letters, digits, and _ . : -. Left empty, it is made from the name."
+          }
+        },
+        "action_params": {
+          "title": "Parameters of {name}",
+          "description": "The fields of {service} that the person in Massimo fills in each time. Massimo asks for every one of them. A field that is neither chosen here nor given a fixed value is left out of the call.",
+          "data": {
+            "params": "Filled in from Massimo"
+          },
+          "data_description": {
+            "params": "Numbers, selections of one option, switches, texts and dates can be filled in; other fields need a fixed value."
+          }
+        },
+        "remove_action": {
+          "title": "Remove actions",
+          "data": {
+            "actions": "Actions to remove"
+          },
+          "data_description": {
+            "actions": "A button is removed by taking it out of the unit's entities."
+          }
         }
       },
       "error": {
@@ -135,7 +183,13 @@
         "too_many_entities": "A unit has at most 200 fields.",
         "no_unique_id": "One of the entities has no unique ID, so Home Assistant keeps no record of it.",
         "own_entity": "Massimo's own entities are no heating unit.",
-        "role_twice": "One entity has two roles; a field has one."
+        "role_twice": "One entity has two roles; a field has one.",
+        "no_name": "Give the action a name.",
+        "no_service": "Home Assistant has no such service or script.",
+        "bad_key": "A key is 1 to 128 small letters, digits, and _ . : -.",
+        "key_taken": "Another action of this unit has that key.",
+        "bad_data": "The fixed data is a list of fields and their values.",
+        "too_many_params": "An action has at most 10 parameters."
       },
       "abort": {
         "not_loaded": "The Massimo entry is not loaded.",

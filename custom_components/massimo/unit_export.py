@@ -49,7 +49,12 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
 
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP, STATE_UNAVAILABLE
+from homeassistant.const import (
+    EVENT_HOMEASSISTANT_STOP,
+    EVENT_SERVICE_REGISTERED,
+    EVENT_SERVICE_REMOVED,
+    STATE_UNAVAILABLE,
+)
 from homeassistant.core import CALLBACK_TYPE, Context, Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -67,7 +72,18 @@ from .api import (
     StreamEvent,
 )
 from .const import DOMAIN, LOGGER, RECONNECT_FIRST, RECONNECT_LAST
-from .units import EMPTY, SUBENTRY_UNIT, Call, Unit, async_translations, build, cut, source_key
+from .units import (
+    EMPTY,
+    SUBENTRY_UNIT,
+    Call,
+    Unit,
+    action_services,
+    async_services,
+    async_translations,
+    build,
+    cut,
+    source_key,
+)
 
 # The repairs: what keeps every unit from Massimo, and what keeps one.
 ISSUE_MASSIMO = "units_need_massimo"
@@ -166,6 +182,9 @@ class UnitExporter:
         self._unsub_later: CALLBACK_TYPE | None = None
         self._subentries: str = ""
         self._stopped = False
+        # The services the units' actions call: one that comes, goes or
+        # is described anew changes a description.
+        self._services: set[str] = set()
         # The commands of each unit that wait their turn, the task that
         # starts them, and those begun and not yet told.
         self._waiting: dict[str, deque[Command]] = {}
@@ -184,6 +203,8 @@ class UnitExporter:
             self.entry.add_update_listener(self._entry_updated),
             self.hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, self._registry_updated),
             self.hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, self._registry_updated),
+            self.hass.bus.async_listen(EVENT_SERVICE_REGISTERED, self._service_changed),
+            self.hass.bus.async_listen(EVENT_SERVICE_REMOVED, self._service_changed),
             self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self._hass_stopping),
         ]
         for job, name in ((self._follow(), "units' stream"), (self._work(), "units")):
@@ -324,6 +345,13 @@ class UnitExporter:
         self._rebuild_soon()
 
     @callback
+    def _service_changed(self, event: Event) -> None:
+        """A service came or went: a script loaded after the entry, or
+        changed, is an action's service."""
+        if f"{event.data.get('domain')}.{event.data.get('service')}" in self._services:
+            self._rebuild_soon()
+
+    @callback
     def _rebuild_soon(self) -> None:
         if self._unsub_rebuild:
             self._unsub_rebuild()
@@ -339,13 +367,16 @@ class UnitExporter:
         description that differs from the one last put is put again, and a
         unit without a subentry is deleted."""
         self._subentries = self._subentries_text()
+        self._services = set()
         units: dict[str, Unit] = {}
         for sub in list(self.entry.subentries.values()):
             if sub.subentry_type != SUBENTRY_UNIT:
                 continue
             key = source_key(sub.subentry_id)
             texts = await async_translations(self.hass, sub.data)
-            units[key] = build(self.hass, key, sub.title, sub.data, texts, self.units.get(key))
+            services = await async_services(self.hass, action_services(sub.data))
+            units[key] = build(self.hass, key, sub.title, sub.data, texts, self.units.get(key), services)
+            self._services |= action_services(sub.data)
         self.units = units
         gone = (set(self._ids) | set(self._put)) - set(units)
         if gone:

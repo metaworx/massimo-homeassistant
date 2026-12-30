@@ -341,3 +341,26 @@ def run_unit_action(server: Server, unit_id: str, key: str, params: dict | None 
 def command(server: Server, command_id: str) -> dict:
     """A command as the owner reads it: its state and result."""
     return http("GET", f"{server.url}/api/v1/commands/{command_id}", server.owner)  # type: ignore[return-value]
+
+
+@pytest.fixture
+def service_descriptions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Home Assistant's descriptions of its services, readable here.
+
+    Reading them imports every base component, to check the features a
+    services.yaml names, and the test harness lacks what some of those
+    need (conversation's hassil, camera's turbojpeg), as a full Home
+    Assistant does not. The ones that cannot be imported are left out,
+    which at worst leaves their own services without a description."""
+    import importlib
+
+    from homeassistant.helpers import service
+
+    names = ("alarm_control_panel", "climate", "cover", "fan", "humidifier", "light", "lock", "water_heater")
+    components = {}
+    for name in names:
+        try:
+            components[name] = importlib.import_module(f"homeassistant.components.{name}")
+        except ImportError:
+            continue
+    monkeypatch.setattr(service, "_base_components", lambda: components)
