@@ -114,7 +114,24 @@ REFUSED_GONE = "The entity is not available in Home Assistant"
 REFUSED_STOPPED = "Home Assistant stopped"
 
 # What of an entity's attributes is in a description.
-DESCRIBED = ("options", "min", "max", "step", "unit_of_measurement", "device_class", "friendly_name")
+DESCRIBED = (
+    "options",
+    "min",
+    "max",
+    "step",
+    "unit_of_measurement",
+    "device_class",
+    "friendly_name",
+    "supported_features",
+    "hvac_modes",
+    "preset_modes",
+    "operation_list",
+    "min_temp",
+    "max_temp",
+    "target_temp_step",
+)
+# An attribute that is a field once the entity has it.
+APPEARING = "hvac_action"
 
 
 def storage_key(entry_id: str) -> str:
@@ -427,7 +444,8 @@ class UnitExporter:
         # An unavailable entity has lost its attributes, not changed them.
         there = [state for state in (old, new) if state is not None and state.state != STATE_UNAVAILABLE]
         described = [[state.attributes.get(name) for name in DESCRIBED] for state in there]
-        if len(there) == 2 and described[0] != described[1]:
+        appeared = new is not None and APPEARING in new.attributes and (old is None or APPEARING not in old.attributes)
+        if (len(there) == 2 and described[0] != described[1]) or appeared:
             self._rebuild_soon()
         self._wake.set()
 

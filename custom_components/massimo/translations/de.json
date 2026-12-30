@@ -106,7 +106,7 @@
             "entities": "Entitäten"
           },
           "data_description": {
-            "entities": "Sensoren und Binärsensoren werden gezeigt; Auswahlen, Schalter, Zahlen, Daten und Texte lassen sich auch aus Massimo einstellen; eine Taste wird eine Aktion."
+            "entities": "Sensoren und Binärsensoren werden gezeigt; Auswahlen, Schalter, Zahlen, Daten und Texte lassen sich auch aus Massimo einstellen; ein Thermostat oder ein Warmwasserbereiter liefert seine Betriebsart, seinen Sollwert und was er misst; eine Taste wird eine Aktion."
           }
         },
         "roles": {

@@ -36,6 +36,7 @@ from .units import (
     CONF_KEY,
     CONF_KIND,
     CONF_PARAMS,
+    CONF_PARTS,
     CONF_ROLE,
     CONF_SERVICE,
     CONF_TARGET,
@@ -47,7 +48,7 @@ from .units import (
     MAX_PARAMS,
     ROLES,
     async_services,
-    field_type,
+    entity_fields,
     make_key,
     param,
     service_fields,
@@ -68,7 +69,7 @@ class UnitSubentryFlow(ConfigSubentryFlow):
 
     name: str = ""
     # The entities picked, by their entity ids, and the roles and the
-    # read-only ones of a unit that is changed, by registry ids.
+    # read-only fields of a unit that is changed, by the fields' keys.
     entities: list[str]
     roles: dict[str, str]
     read_only: set[str]
@@ -110,10 +111,14 @@ class UnitSubentryFlow(ConfigSubentryFlow):
             if (entry := registry.entities.get_entry(conf.get(CONF_ENTITY, ""))) is None:
                 continue
             self.entities.append(entry.entity_id)
-            if conf.get(CONF_ROLE):
-                self.roles[conf[CONF_ROLE]] = entry.id
-            if not conf.get(CONF_WRITABLE, True):
-                self.read_only.add(entry.id)
+            chosen = {entry.id: conf} | {
+                f"{entry.id}:{name}": own for name, own in (conf.get(CONF_PARTS) or {}).items()
+            }
+            for key, own in chosen.items():
+                if own.get(CONF_ROLE):
+                    self.roles[own[CONF_ROLE]] = key
+                if not own.get(CONF_WRITABLE, True):
+                    self.read_only.add(key)
         return await self.async_step_unit()
 
     async def async_step_unit(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
@@ -173,45 +178,64 @@ class UnitSubentryFlow(ConfigSubentryFlow):
         return {}
 
     async def async_step_roles(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
-        """Which field is which to Massimo, and which stay read-only."""
+        """Which field is which to Massimo, and which stay read-only. A
+        thermostat gives several fields, each offered by itself."""
         registry = er.async_get(self.hass)
         entries = [entry for entity_id in self.entities if (entry := registry.async_get(entity_id))]
-        types = {entry.entity_id: field_type(self.hass, entry.id) for entry in entries}
-        ids = {entry.entity_id: entry.id for entry in entries}
+        # Each field's key with its label, its type and whether it can be
+        # set, and the keys of each entity's fields.
+        fields = {
+            key: (label, kind, writable)
+            for entry in entries
+            for key, label, kind, writable in entity_fields(self.hass, entry.id)
+        }
         errors = {}
         if user_input is not None:
-            chosen = {role: user_input[role] for role in ROLES if user_input.get(role)}
+            chosen = {role: user_input[role] for role in ROLES if user_input.get(role) in fields}
             if len(set(chosen.values())) != len(chosen):
                 errors["base"] = "role_twice"
             else:
-                by_entity = {entity_id: role for role, entity_id in chosen.items()}
+                by_key = {key: role for role, key in chosen.items()}
                 read_only = set(user_input.get(CONF_READ_ONLY) or [])
-                self.fields = [
-                    {
+                self.roles, self.read_only = chosen, read_only
+                self.fields = []
+                for entry in entries:
+                    conf: dict[str, Any] = {
                         CONF_ENTITY: entry.id,
-                        CONF_ROLE: by_entity.get(entry.entity_id),
-                        CONF_WRITABLE: entry.entity_id not in read_only,
+                        CONF_ROLE: by_key.get(entry.id),
+                        CONF_WRITABLE: entry.id not in read_only,
                     }
-                    for entry in entries
-                ]
+                    parts = [key for key in fields if key.startswith(f"{entry.id}:")]
+                    if parts:
+                        conf[CONF_PARTS] = {
+                            key.partition(":")[2]: {CONF_ROLE: by_key.get(key), CONF_WRITABLE: key not in read_only}
+                            for key in parts
+                        }
+                    self.fields.append(conf)
                 return await self.async_step_actions()
-        by_id = {entry.id: entry.entity_id for entry in entries}
-        fields: dict[Any, Any] = {}
+
+        def choice(keys: list[str], multiple: bool = False) -> selector.SelectSelector:
+            return selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[selector.SelectOptionDict(value=key, label=fields[key][0]) for key in keys],
+                    multiple=multiple,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            )
+
+        schema: dict[Any, Any] = {}
         for role, fitting in ROLES.items():
-            offered = [entity_id for entity_id, kind in types.items() if kind and kind[0] in fitting]
+            offered = [key for key, (_, kind, _) in fields.items() if kind in fitting]
             if not offered:
                 continue
-            default = by_id.get(self.roles.get(role, ""))
-            fields[probatio.Optional(role, description={"suggested_value": default} if default else None)] = (
-                selector.EntitySelector(selector.EntitySelectorConfig(include_entities=offered))
-            )
-        writable = [entity_id for entity_id, kind in types.items() if kind and kind[1]]
+            default = self.roles.get(role)
+            suggested = {"suggested_value": default} if default in offered else None
+            schema[probatio.Optional(role, description=suggested)] = choice(offered)
+        writable = [key for key, (_, _, settable) in fields.items() if settable]
         if writable:
-            default = [entity_id for entity_id in writable if ids[entity_id] in self.read_only]
-            fields[probatio.Optional(CONF_READ_ONLY, default=default)] = selector.EntitySelector(
-                selector.EntitySelectorConfig(include_entities=writable, multiple=True)
-            )
-        return self.async_show_form(step_id="roles", data_schema=probatio.Schema(fields), errors=errors)
+            default = [key for key in writable if key in self.read_only]
+            schema[probatio.Optional(CONF_READ_ONLY, default=default)] = choice(writable, multiple=True)
+        return self.async_show_form(step_id="roles", data_schema=probatio.Schema(schema), errors=errors)
 
     async def async_step_actions(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         """The unit's actions: add one, remove some, or finish. A button

@@ -66,7 +66,7 @@ async def test_a_unit_is_added_and_changed(hass: HomeAssistant, units_server: Se
     # An enum, a number and a bool between them fit every role; the select
     # is the one field that can be set.
     assert set(_fields(result)) == {*ROLES, "read_only"}
-    result = await _next(hass, result, {"mode": mode.entity_id, "fault": fault.entity_id})
+    result = await _next(hass, result, {"mode": mode.id, "fault": fault.id})
     assert result["type"] is FlowResultType.MENU and result["menu_options"] == ["action", "finish"]
     result = await _next(hass, result, {"next_step_id": "finish"})
     assert result["type"] is FlowResultType.CREATE_ENTRY and result["title"] == "Pellet boiler"
@@ -84,7 +84,7 @@ async def test_a_unit_is_added_and_changed(hass: HomeAssistant, units_server: Se
     result = await _next(hass, result, {"name": "Boiler"})
     assert set(_default(result, "entities")) == {mode.entity_id, flow.entity_id, fault.entity_id}
     result = await _next(hass, result, {"entities": [mode.entity_id, flow.entity_id]})
-    result = await _next(hass, result, {"outside_temp": flow.entity_id, "read_only": [mode.entity_id]})
+    result = await _next(hass, result, {"outside_temp": flow.id, "read_only": [mode.id]})
     result = await _next(hass, result, {"next_step_id": "finish"})
     assert result["type"] is FlowResultType.ABORT and result["reason"] == "reconfigure_successful"
     await hass.async_block_till_done()
@@ -112,9 +112,9 @@ async def test_what_is_no_unit_is_said(hass: HomeAssistant, units_server: Server
     assert result["errors"] == {"entities": "own_entity"}
     result = await _next(hass, result, {"entities": [state.entity_id]})
     assert result["step_id"] == "roles"
-    result = await _next(hass, result, {"activity": state.entity_id, "state": state.entity_id})
+    result = await _next(hass, result, {"activity": state.id, "state": state.id})
     assert result["errors"] == {"base": "role_twice"}
-    result = await _next(hass, result, {"state": state.entity_id})
+    result = await _next(hass, result, {"state": state.id})
     result = await _next(hass, result, {"next_step_id": "finish"})
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
@@ -136,3 +136,48 @@ async def test_a_massimo_without_units_adds_none(
     entry = await massimo_entry(hass, massimo_server, massimo_server.key)
     result = await _start(hass, entry.entry_id)
     assert result["type"] is FlowResultType.ABORT and result["reason"] == "units_need_massimo"
+
+
+async def test_a_thermostats_fields_are_chosen_one_by_one(hass: HomeAssistant, units_server: Server) -> None:
+    """A climate entity gives several fields: the roles and the
+    read-only tick are offered for each, and kept with the entity."""
+    entry = await massimo_entry(hass, units_server, units_server.key)
+    room = entity(
+        hass, "climate", "Room", "heat",
+        attributes={"hvac_modes": ["off", "heat"], "min_temp": 5, "max_temp": 30, "supported_features": 1},
+    )  # fmt: skip
+    mode, target, measured = (f"{room.id}:{part}" for part in ("hvac_mode", "temperature", "current_temperature"))
+
+    result = await _next(hass, await _start(hass, entry.entry_id), {"name": "Heating"})
+    result = await _next(hass, result, {"entities": [room.entity_id]})
+    offered = {str(key): value for key, value in result["data_schema"].schema.items()}
+    assert [o["value"] for o in offered["mode"].config["options"]] == [mode]
+    assert [o["value"] for o in offered["room_temp"].config["options"]] == [target, measured]
+    assert [o["value"] for o in offered["read_only"].config["options"]] == [mode, target]
+    result = await _next(
+        hass, result, {"mode": mode, "room_target": target, "room_temp": measured, "read_only": [mode]}
+    )
+    result = await _next(hass, result, {"next_step_id": "finish"})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+
+    (subentry,) = entry.subentries.values()
+    assert subentry.data["entities"] == [
+        {
+            "entity": room.id,
+            "role": None,
+            "writable": True,
+            "parts": {
+                "hvac_mode": {"role": "mode", "writable": False},
+                "temperature": {"role": "room_target", "writable": True},
+                "current_temperature": {"role": "room_temp", "writable": True},
+            },
+        }
+    ]
+    # Changing the unit offers what was chosen.
+    result = await entry.start_subentry_reconfigure_flow(hass, subentry.subentry_id)
+    result = await _next(hass, result, {"name": "Heating"})
+    result = await _next(hass, result, {"entities": [room.entity_id]})
+    assert _default(result, "read_only") == [mode]
+    suggested = {str(key): key.description for key in result["data_schema"].schema if str(key) in ("mode", "room_temp")}
+    assert suggested == {"mode": {"suggested_value": mode}, "room_temp": {"suggested_value": measured}}

@@ -106,7 +106,7 @@
             "entities": "Entities"
           },
           "data_description": {
-            "entities": "Sensors and binary sensors are shown; selects, switches, numbers, dates and texts can also be set from Massimo; a button becomes an action."
+            "entities": "Sensors and binary sensors are shown; selects, switches, numbers, dates and texts can also be set from Massimo; a thermostat or a water heater gives its mode, its target and what it measures; a button becomes an action."
           }
         },
         "roles": {

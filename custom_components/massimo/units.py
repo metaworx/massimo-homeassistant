@@ -88,7 +88,22 @@ READ_DOMAINS: Final = frozenset({"sensor", "binary_sensor"})
 WRITE_DOMAINS: Final = frozenset(
     {"select", "input_select", "switch", "input_boolean", "number", "input_number", "date", "text", "input_text"}
 )
-FIELD_DOMAINS: Final = READ_DOMAINS | WRITE_DOMAINS
+# The domains whose entities are several fields, each a part of the
+# entity keyed "<registry id>:<part>": a thermostat's mode, its target and
+# what it measures.
+PART_DOMAINS: Final = frozenset({"climate", "water_heater"})
+CONF_PARTS: Final = "parts"
+HVAC_ACTIONS: Final = ("off", "preheating", "heating", "cooling", "drying", "fan", "idle", "defrosting")
+# A part's name where Home Assistant has none to translate.
+PART_NAMES: Final = {
+    "hvac_mode": "Mode",
+    "preset_mode": "Preset",
+    "temperature": "Target temperature",
+    "current_temperature": "Current temperature",
+    "hvac_action": "Current action",
+    "operation_mode": "Operation mode",
+}
+FIELD_DOMAINS: Final = READ_DOMAINS | WRITE_DOMAINS | PART_DOMAINS
 # The domains whose entities are an action without parameters, and every
 # domain the owner may pick an entity of.
 BUTTON_DOMAINS: Final = frozenset({"button", "input_button"})
@@ -451,14 +466,142 @@ def _part(
     return part
 
 
-def field_type(hass: HomeAssistant, entity: str) -> tuple[str, bool] | None:
-    """The type an entity is as a field, and whether it can be set; None
-    where it is no field. For the form, which offers roles by type."""
+def _part_names(
+    entry: er.RegistryEntry, state: State | None, name: str, lang: str, translations: Mapping[str, Mapping[str, str]]
+) -> dict[str, str]:
+    """The labels of an entity's part: the entity's name and the part's,
+    which Home Assistant translates as the attribute's name."""
+    own = entity_name(entry, state)
+    labels = {lang: clean(f"{own} {PART_NAMES[name]}")}
+    key = f"component.{entry.domain}.entity_component._.state_attributes.{name}.name"
+    for language, texts in translations.items():
+        if texts.get(key):
+            labels[language] = clean(f"{own} {texts[key]}")
+    return labels
+
+
+def _part_options(
+    entry: er.RegistryEntry, name: str | None, options: list[str], translations: Mapping[str, Mapping[str, str]]
+) -> list[dict[str, Any]]:
+    """An enum part's options with their labels: the entity's own
+    translation of each, else its domain's; ``name`` is the attribute the
+    options are of, None for the state."""
+    of = f"state_attributes.{name}.state" if name else "state"
+    keys = [f"component.{entry.domain}.entity_component._.{of}."]
+    if entry.translation_key:
+        keys.insert(0, f"component.{entry.platform}.entity.{entry.domain}.{entry.translation_key}.{of}.")
+    out = []
+    for option in options:
+        labels = {}
+        for language, texts in translations.items():
+            text = next((texts[key + option] for key in keys if texts.get(key + option)), None)
+            if text and "{" not in text:
+                labels[language] = clean(text)
+        out.append({"value": option} | ({"labels": labels} if labels else {}))
+    return out
+
+
+def _plain_options(options: Any) -> list[str] | None:
+    """A list of options where Massimo takes them all, else None."""
+    if not isinstance(options, list | tuple) or not options or len(options) > MAX_OPTIONS:
+        return None
+    options = [str(option) for option in options]
+    if len(set(options)) != len(options) or not all(_plain_option(option) for option in options):
+        return None
+    return options
+
+
+def _thermostat(
+    hass: HomeAssistant,
+    entry: er.RegistryEntry,
+    state: State | None,
+    lang: str,
+    translations: Mapping[str, Mapping[str, str]],
+    known: frozenset[str] | set[str],
+) -> list[Part]:
+    """A climate or water heater entity as its parts: only those the
+    entity supports. ``known`` are the parts it had when built before:
+    what a thermostat does now is in its state only while it does
+    something, and the field stays once it was seen."""
+    domain, entity_id = entry.domain, entry.entity_id
+    features = int(_attribute(entry, state, "supported_features") or entry.supported_features or 0)
+    attributes = state.attributes if state is not None else {}
+    parts: list[Part] = []
+
+    def add(name: str, kind: str, read: Callable[[State], Any], **described: Any) -> Part:
+        labels = _part_names(entry, state, name, lang, translations)
+        part = Part(f"{entry.id}:{name}", entity_id, {"key": f"{entry.id}:{name}", "labels": labels, "type": kind})
+        part.field |= described
+        part.read = read
+        parts.append(part)
+        return part
+
+    def enum(name: str, options: list[str], attribute: str | None, service: str | None) -> None:
+        part = add(
+            name,
+            ENUM,
+            (lambda state: _among(state.attributes.get(attribute), options))
+            if attribute
+            else (lambda state: _among(state.state, options)),
+            options=_part_options(entry, attribute, options, translations),
+        )
+        if service:
+            part.write = lambda value: Call(domain, service, {name: value}, entity_id)
+
+    # The mode: a thermostat's is its state, as a water heater's operation.
+    mode, modes = ("hvac_mode", "hvac_modes") if domain == "climate" else ("operation_mode", "operation_list")
+    settable = domain == "climate" or features & 2
+    if options := _plain_options(_attribute(entry, state, modes)):
+        enum(mode, options, None, f"set_{mode}" if settable else None)
+    if domain == "climate" and features & 16 and (options := _plain_options(_attribute(entry, state, "preset_modes"))):
+        enum("preset_mode", options, "preset_mode", "set_preset_mode")
+    unit = clean(str(hass.config.units.temperature_unit))
+    if features & 1:
+        bounds = {}
+        low, high = _number(_attribute(entry, state, "min_temp")), _number(_attribute(entry, state, "max_temp"))
+        if low is not None and high is not None and low <= high:
+            bounds = {"min": low, "max": high}
+            step = _number(_attribute(entry, state, "target_temp_step"))
+            if step and step > 0 and abs(low / step - round(low / step)) < 1e-6:
+                bounds["step"] = step
+        target = add(
+            "temperature", NUMBER, lambda state: _number(state.attributes.get("temperature")), unit=unit, **bounds
+        )
+        target.write = lambda value: Call(domain, "set_temperature", {"temperature": value}, entity_id)
+    add("current_temperature", NUMBER, lambda state: _number(state.attributes.get("current_temperature")), unit=unit)
+    if domain == "climate" and ("hvac_action" in attributes or f"{entry.id}:hvac_action" in known):
+        enum("hvac_action", list(HVAC_ACTIONS), "hvac_action", None)
+    return parts
+
+
+def _among(value: Any, options: list[str]) -> Any:
+    return value if value in options else None
+
+
+def _parts(
+    hass: HomeAssistant,
+    entry: er.RegistryEntry,
+    state: State | None,
+    lang: str,
+    translations: Mapping[str, Mapping[str, str]],
+    known: frozenset[str] | set[str] = frozenset(),
+) -> list[Part]:
+    """An entity as its fields: one, or a thermostat's several."""
+    if entry.domain in PART_DOMAINS:
+        return _thermostat(hass, entry, state, lang, translations, known)
+    part = _part(entry, state, lang, translations)
+    return [part] if part else []
+
+
+def entity_fields(hass: HomeAssistant, entity: str) -> list[tuple[str, str, str, bool]]:
+    """The fields an entity gives, each with its key, its label, its type
+    and whether it can be set. For the form, which offers roles by type."""
     entry = er.async_get(hass).entities.get_entry(entity)
     if entry is None:
-        return None
-    part = _part(entry, hass.states.get(entry.entity_id), "en", {})
-    return (part.field["type"], part.write is not None) if part else None
+        return []
+    lang = description_language(hass.config.language)
+    parts = _parts(hass, entry, hass.states.get(entry.entity_id), lang, {})
+    return [(part.key, part.field["labels"][lang], part.field["type"], part.write is not None) for part in parts]
 
 
 def param(name: str, described: Mapping[str, Any], lang: str = "en") -> dict[str, Any] | None:
@@ -684,34 +827,52 @@ def _build(
                 entry.entity_id,
             )
             continue
-        before = previous.parts.get(entry.id) if previous else None
-        if before is not None and (state is None or state.state == STATE_UNAVAILABLE):
-            kept = {name: value for name, value in before.field.items() if name not in ("writable", "role", "group")}
-            part = Part(before.key, entry.entity_id, kept, before.read, before.kept_write)
+        before = (
+            [part for key, part in previous.parts.items() if key == entry.id or key.startswith(f"{entry.id}:")]
+            if previous
+            else []
+        )
+        if before and (state is None or state.state == STATE_UNAVAILABLE):
+            parts = [
+                Part(
+                    part.key,
+                    entry.entity_id,
+                    {name: value for name, value in part.field.items() if name not in ("writable", "role", "group")},
+                    part.read,
+                    part.kept_write,
+                )
+                for part in before
+            ]
         else:
-            part = _part(entry, state, lang, translations)
-        if part is None:
+            parts = _parts(hass, entry, state, lang, translations, {part.key for part in before})
+        if not parts:
             unit.notes.append(f"{entry.entity_id}: no field can be made of a {entry.domain}")
             continue
-        described = part.field
-        part.kept_write = part.write
-        if conf.get(CONF_WRITABLE, True) and part.write is not None:
-            described["writable"] = True
-        else:
-            part.write = None
-        role = conf.get(CONF_ROLE)
-        if role in ROLES and role not in roles and described["type"] in ROLES[role]:
-            described["role"] = role
-            roles.add(role)
-        elif role:
-            unit.notes.append(f"{entry.entity_id}: the role {role} is not given")
-        if entry.device_id and (device := devices.async_get(entry.device_id)) is not None:
-            described["group"] = device.id
-            groups.setdefault(
-                device.id, {"key": device.id, "labels": {lang: clean(device.name_by_user or device.name or device.id)}}
-            )
-        unit.parts[part.key] = part
-        fields.append(described)
+        for part in parts:
+            # What the owner chose for the field: an entity's own, or that
+            # of one of a thermostat's parts.
+            name = part.key.partition(":")[2]
+            own = (conf.get(CONF_PARTS) or {}).get(name) or {} if name else conf
+            described = part.field
+            part.kept_write = part.write
+            if own.get(CONF_WRITABLE, True) and part.write is not None:
+                described["writable"] = True
+            else:
+                part.write = None
+            role = own.get(CONF_ROLE)
+            if role in ROLES and role not in roles and described["type"] in ROLES[role]:
+                described["role"] = role
+                roles.add(role)
+            elif role:
+                unit.notes.append(f"{entry.entity_id}: the role {role} is not given")
+            if entry.device_id and (device := devices.async_get(entry.device_id)) is not None:
+                described["group"] = device.id
+                groups.setdefault(
+                    device.id,
+                    {"key": device.id, "labels": {lang: clean(device.name_by_user or device.name or device.id)}},
+                )
+            unit.parts[part.key] = part
+            fields.append(described)
     for conf in data.get(CONF_ACTIONS) or []:
         action = _action(hass, conf, lang, services, unit.notes)
         if action is not None and action.key not in unit.actions:
