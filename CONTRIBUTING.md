@@ -77,6 +77,20 @@ one job per commit - or from the branch, tag or commit a manual run names;
 So a change that needs something new in Massimo waits until Massimo's
 devel build has it, and skips it where an older channel has not.
 
+The tests of the heating units (`tests/test_unit_*.py`) need a Massimo
+with the feature `units`, Massimo 0.23: the fixture `units_server` skips
+them on an older one, where only what an older Massimo is told and shown
+is tested.
+They provide units as the tests' integration and read them back, set
+fields and run actions with the owner token, as a user of Massimo's would.
+The entities are made in the registry with a state and no platform
+(`tests/units_common.py`), and the services a command calls are stand-ins
+registered after the entry is set up, since its platforms bring their
+domains' own.
+A test that reads Home Assistant's descriptions of its services takes the
+fixture `service_descriptions`: the harness lacks what some of Home
+Assistant's base components import.
+
 Then Home Assistant's own check of the integration:
 
 ```bash
