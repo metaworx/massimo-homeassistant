@@ -79,6 +79,72 @@
       "reconfigure_successful": "Der Eintrag ist geändert."
     }
   },
+  "config_subentries": {
+    "unit": {
+      "entry_type": "Heizeinheit",
+      "initiate_flow": {
+        "user": "Heizeinheit hinzufügen",
+        "reconfigure": "Heizeinheit ändern"
+      },
+      "step": {
+        "unit": {
+          "title": "Heizeinheit",
+          "description": "Eine Heizeinheit ist eine Wärmequelle aus Home Assistant, etwa ein Heizkessel oder eine Wärmepumpe, die Massimo neben seinen Räumen zeigt. Massimos Benutzer sehen ihre Werte, und wer Einheiten steuern darf, stellt ein, was du erlaubst.",
+          "data": {
+            "name": "Name",
+            "devices": "Geräte"
+          },
+          "data_description": {
+            "name": "Der Name der Einheit in Massimo.",
+            "devices": "Ihre Entitäten werden im nächsten Schritt vorgeschlagen; eine Wärmequelle kann aus mehreren Geräten bestehen."
+          }
+        },
+        "entities": {
+          "title": "Entitäten",
+          "description": "Jede Entität wird ein Feld der Einheit in Massimo, gruppiert nach ihrem Gerät.",
+          "data": {
+            "entities": "Entitäten"
+          },
+          "data_description": {
+            "entities": "Sensoren und Binärsensoren werden gezeigt; Auswahlen, Schalter, Zahlen, Daten und Texte lassen sich auch aus Massimo einstellen."
+          }
+        },
+        "roles": {
+          "title": "Rollen",
+          "description": "Eine Rolle sagt Massimo, welches Feld was ist, damit es die Betriebswahl oder eine Störung dort zeigen kann, wo es die Einheit zeigt. Jede Rolle wird einmal vergeben, und keine ist nötig.",
+          "data": {
+            "mode": "Betriebswahl",
+            "activity": "Aktivität",
+            "state": "Anlagenzustand",
+            "fault": "Störung",
+            "fault_text": "Störungstext",
+            "connection": "Verbindung",
+            "outside_temp": "Aussentemperatur",
+            "room_temp": "Raumtemperatur",
+            "room_target": "Raum-Solltemperatur",
+            "dhw_temp": "Warmwassertemperatur",
+            "read_only": "Nicht aus Massimo einstellbar"
+          },
+          "data_description": {
+            "read_only": "Felder, die Massimo zeigt und seine Benutzer nicht einstellen können."
+          }
+        }
+      },
+      "error": {
+        "no_entities": "Wähle mindestens eine Entität.",
+        "too_many_entities": "Eine Einheit hat höchstens 200 Felder.",
+        "no_unique_id": "Eine der Entitäten hat keine eindeutige ID, sodass Home Assistant sie nicht führt.",
+        "own_entity": "Massimos eigene Entitäten sind keine Heizeinheit.",
+        "role_twice": "Eine Entität hat zwei Rollen; ein Feld hat eine."
+      },
+      "abort": {
+        "not_loaded": "Der Massimo-Eintrag ist nicht geladen.",
+        "units_need_massimo": "Dieses Massimo hat noch keine Heizeinheiten: sie brauchen Massimo 0.23.",
+        "units_need_registration": "Heizeinheiten brauchen ein bei Massimo registriertes Home Assistant: konfiguriere den Eintrag neu und wähle die Registrierung.",
+        "reconfigure_successful": "Die Heizeinheit ist geändert."
+      }
+    }
+  },
   "entity": {
     "binary_sensor": {
       "connected": {

@@ -64,3 +64,21 @@ def unit_data(*entries: er.RegistryEntry, roles: dict[str, str] | None = None, r
             for e in entries
         ],
     }
+
+
+async def massimo_entry(hass: HomeAssistant, server: Any, key: str, subentries: tuple = ()) -> MockConfigEntry:
+    """A Massimo entry of the server, set up, with the key given."""
+    from homeassistant.const import CONF_API_KEY, CONF_URL, CONF_VERIFY_SSL
+
+    from custom_components.massimo.const import DOMAIN
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=server.node_id or server.url,
+        data={CONF_URL: server.url, CONF_API_KEY: key, CONF_VERIFY_SSL: True},
+        subentries_data=subentries,
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry

@@ -79,6 +79,72 @@
       "reconfigure_successful": "The entry is changed."
     }
   },
+  "config_subentries": {
+    "unit": {
+      "entry_type": "Heating unit",
+      "initiate_flow": {
+        "user": "Add heating unit",
+        "reconfigure": "Change heating unit"
+      },
+      "step": {
+        "unit": {
+          "title": "Heating unit",
+          "description": "A heating unit is a heat source of Home Assistant's, such as a boiler or a heat pump, that Massimo shows beside its rooms. Massimo's users see its values, and those who may control units set what you allow.",
+          "data": {
+            "name": "Name",
+            "devices": "Devices"
+          },
+          "data_description": {
+            "name": "The unit's name in Massimo.",
+            "devices": "Their entities are suggested in the next step; a heat source may be several devices."
+          }
+        },
+        "entities": {
+          "title": "Entities",
+          "description": "Each entity becomes a field of the unit in Massimo, grouped by its device.",
+          "data": {
+            "entities": "Entities"
+          },
+          "data_description": {
+            "entities": "Sensors and binary sensors are shown; selects, switches, numbers, dates and texts can also be set from Massimo."
+          }
+        },
+        "roles": {
+          "title": "Roles",
+          "description": "A role tells Massimo which field is which, so that it can show the operating mode or a fault where it shows the unit. Each role is given once, and none is needed.",
+          "data": {
+            "mode": "Operating mode",
+            "activity": "Activity",
+            "state": "System state",
+            "fault": "Fault",
+            "fault_text": "Fault text",
+            "connection": "Connection",
+            "outside_temp": "Outside temperature",
+            "room_temp": "Room temperature",
+            "room_target": "Room target temperature",
+            "dhw_temp": "Hot water temperature",
+            "read_only": "Not set from Massimo"
+          },
+          "data_description": {
+            "read_only": "Fields that Massimo shows and its users cannot set."
+          }
+        }
+      },
+      "error": {
+        "no_entities": "Pick at least one entity.",
+        "too_many_entities": "A unit has at most 200 fields.",
+        "no_unique_id": "One of the entities has no unique ID, so Home Assistant keeps no record of it.",
+        "own_entity": "Massimo's own entities are no heating unit.",
+        "role_twice": "One entity has two roles; a field has one."
+      },
+      "abort": {
+        "not_loaded": "The Massimo entry is not loaded.",
+        "units_need_massimo": "This Massimo has no heating units yet: they need Massimo 0.23.",
+        "units_need_registration": "Heating units need Home Assistant registered with Massimo: reconfigure the entry and choose to register.",
+        "reconfigure_successful": "The heating unit is changed."
+      }
+    }
+  },
   "entity": {
     "binary_sensor": {
       "connected": {
