@@ -93,8 +93,8 @@ async def test_a_unit_is_kept_at_massimo(hass: HomeAssistant, units_server: Serv
 
     for entry_ in (mode, flow):
         hass.states.async_set(entry_.entity_id, "unavailable")
-    seen = await eventually(hass, read, lambda u: u["available"] is False)
-    assert seen["values"][flow.id] == 80, "Massimo keeps the last value"
+    seen = await eventually(hass, read, lambda u: u["available"] is False and not u["values"])
+    assert {f["key"]: f["type"] for f in seen["fields"]} == {mode.id: "enum", flow.id: "number"}, "the fields stay"
     hass.states.async_set(flow.entity_id, "55", {"unit_of_measurement": "°C"})
     await eventually(hass, read, lambda u: u["available"] is True and u["values"].get(flow.id) == 55)
 
@@ -197,3 +197,60 @@ async def test_a_massimo_without_units_sends_nothing(
     await hass.async_block_till_done()
     issue = ir.async_get(hass).async_get_issue(DOMAIN, f"units_need_massimo_{entry.entry_id}")
     assert issue is not None and not entry.runtime_data.unit_exporter.connected
+
+
+async def test_a_lost_value_is_taken_back(hass: HomeAssistant, units_server: Server) -> None:
+    """An entity that turns unknown has no value: Massimo's is taken
+    back, while the unit stays available and the other value stays."""
+    flow = entity(hass, "sensor", "Flow", "60", attributes={"unit_of_measurement": "°C"})
+    back = entity(hass, "sensor", "Return", "40", attributes={"unit_of_measurement": "°C"})
+    title = _title()
+    await massimo_entry(hass, units_server, units_server.key, (unit_subentry(title, unit_data(flow, back)),))
+    read = _named(units_server, title)
+    await eventually(hass, read, lambda u: u and len(u["values"]) == 2)
+
+    hass.states.async_set(flow.entity_id, "unknown", {"unit_of_measurement": "°C"})
+    seen = await eventually(hass, read, lambda u: flow.id not in u["values"])
+    assert seen["values"] == {back.id: 40} and seen["available"] is True
+    hass.states.async_set(flow.entity_id, "61", {"unit_of_measurement": "°C"})
+    await eventually(hass, read, lambda u: u["values"] == {flow.id: 61, back.id: 40})
+
+
+async def test_the_source_stays_connected_and_removes_strays(
+    hass: HomeAssistant, units_server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sign of life goes to Massimo while the stream is open, and the
+    unit is connected there. A unit Massimo has of this entry's key that
+    is none here is removed after the next connection."""
+    monkeypatch.setattr(unit_export, "SIGN_EVERY", timedelta(seconds=0.3))
+    flow = entity(hass, "sensor", "Flow", "60", attributes={"unit_of_measurement": "°C"})
+    title = _title()
+    entry = await massimo_entry(hass, units_server, units_server.key, (unit_subentry(title, unit_data(flow)),))
+    exporter = entry.runtime_data.unit_exporter
+    read = _named(units_server, title)
+    seen = await eventually(hass, read, lambda u: u and u["values"])
+    assert seen["connected"] is True
+
+    signs = 0
+    listed = exporter.client.unit_source_keys
+
+    async def counted() -> list[str]:
+        nonlocal signs
+        signs += 1
+        return await listed()
+
+    exporter.client.unit_source_keys = counted  # type: ignore[method-assign]
+    await eventually(hass, lambda: signs, lambda n: n >= 2)
+    assert (await hass.async_add_executor_job(read))["connected"] is True
+
+    stray = f"stray-{secrets.token_hex(3)}"
+    await exporter.client.put_unit(
+        stray, {"kind": "heat_source", "lang": "en", "labels": {"en": stray}, "fields": [{"key": "x", "type": "text"}]}
+    )
+    assert await hass.async_add_executor_job(_named(units_server, stray)) is not None
+    # The stream breaks and is opened again, as after any loss of it.
+    exporter._tasks[0].cancel()
+    exporter.connected = False
+    exporter._tasks[0] = entry.async_create_background_task(hass, exporter._follow(), "the units' stream again")
+    await eventually(hass, _named(units_server, stray), lambda u: u is None)
+    assert await hass.async_add_executor_job(read) is not None

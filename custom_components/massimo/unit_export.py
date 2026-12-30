@@ -17,7 +17,16 @@ docs/api-v1.md, "Units").
 - **State changes** are gathered: one patch a second per unit at most, of
   the values that changed, one request at a time. A value is one of the
   description last put; a patch Massimo refuses puts the description and
-  sends the whole state.
+  sends the whole state. A field that has lost its value, its entity
+  unknown or out of reach, takes it back in Massimo; the whole state
+  names every field, so that nothing stale is left.
+- **A sign of life** every 45 seconds while the stream is open: Massimo
+  shows a unit as connected, and takes commands to it, only while its
+  source's stream is open and a request of its key came within the last
+  90 seconds. The request reads the source's own unit keys.
+- **The keys Massimo lists** after each connection that are no unit of
+  the entry are deleted there: a unit whose removal Massimo never
+  learned of.
 - **The description** is built again five seconds after a unit's entities
   changed in the registry or in what they offer, and at once when its
   subentry changed, without reloading the entry; it is put only where it
@@ -103,6 +112,8 @@ HEALTH_EVERY = timedelta(minutes=5)
 # What saying "unavailable" may take at a stop.
 STOP_WITHIN = 5
 
+# A sign of life is sent this often: Massimo wants one every 60 seconds.
+SIGN_EVERY = timedelta(seconds=45)
 # A confirmation that does not reach Massimo is sent again this long.
 CONFIRM_FOR = timedelta(minutes=5)
 
@@ -199,6 +210,9 @@ class UnitExporter:
         self._unsub_later: CALLBACK_TYPE | None = None
         self._subentries: str = ""
         self._stopped = False
+        # After a connection: Massimo's list of the entry's units is read,
+        # and what is no unit here deleted there.
+        self._reconcile = False
         # The services the units' actions call: one that comes, goes or
         # is described anew changes a description.
         self._services: set[str] = set()
@@ -224,7 +238,11 @@ class UnitExporter:
             self.hass.bus.async_listen(EVENT_SERVICE_REMOVED, self._service_changed),
             self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self._hass_stopping),
         ]
-        for job, name in ((self._follow(), "units' stream"), (self._work(), "units")):
+        for job, name in (
+            (self._follow(), "units' stream"),
+            (self._work(), "units"),
+            (self._sign(), "units' sign of life"),
+        ):
             self._tasks.append(self.entry.async_create_background_task(self.hass, job, f"{DOMAIN} {name}"))
 
     async def async_stop(self) -> None:
@@ -512,6 +530,7 @@ class UnitExporter:
             # state after every connection.
             self.connected = True
             self._describe |= set(self.units)
+            self._reconcile = True
             self._wake.set()
         elif event.kind == "unit_command":
             self._command(event.data)
@@ -666,6 +685,35 @@ class UnitExporter:
         for key in list(self.units):
             if key in self.units and key not in self._blocked:
                 await self._send(key)
+        if self._reconcile:
+            await self._delete_strays()
+
+    async def _delete_strays(self) -> None:
+        """Delete at Massimo the units it lists of this entry's key that
+        are none here: one removed while Massimo could not be told and
+        the kept key was lost. A Massimo that has no such list is left."""
+        self._reconcile = False
+        try:
+            listed = await self.client.unit_source_keys()
+        except MassimoNotFoundError:
+            return
+        for key in listed:
+            if key not in self.units:
+                LOGGER.info("Massimo has a heating unit %s that is none of %s: removed", key, self.entry.title)
+                await self._delete(key)
+
+    async def _sign(self) -> None:
+        """A request of the entry's own key every 45 seconds while the
+        stream is open, by which Massimo knows the source is alive. One
+        that fails is left to the next: the stream says the rest."""
+        while True:
+            await asyncio.sleep(SIGN_EVERY.total_seconds())
+            if not self.connected or not self.units:
+                continue
+            try:
+                await self.client.unit_source_keys()
+            except MassimoError as err:
+                LOGGER.debug("the units' sign of life failed: %s", err)
 
     async def _delete(self, key: str) -> None:
         try:
@@ -741,8 +789,11 @@ class UnitExporter:
         key = unit.key
         values = unit.values(self.hass)
         available = unit.available(self.hass)
+        # Every field with its value, None where it has none: a value
+        # Massimo holds and Home Assistant lost is taken back.
+        now = {name: values.get(name) for name in unit.parts}
         sent = {} if whole else self._sent.get(key, {})
-        changed = {name: value for name, value in values.items() if sent.get(name, self) != value}
+        changed = now if whole else {name: value for name, value in now.items() if sent.get(name) != value}
         self._changed.discard(key)
         self._whole.discard(key)
         if not whole and not changed and self._available.get(key) == available:
@@ -764,7 +815,7 @@ class UnitExporter:
             self._describe.add(key)
             self._wake.set()
             return
-        self._sent[key] = (sent | changed) if not whole else dict(values)
+        self._sent[key] = sent | changed
         self._available[key] = available
         self._sent_at[key] = self.hass.loop.time()
 

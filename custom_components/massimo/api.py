@@ -366,8 +366,9 @@ class MassimoClient:
     async def patch_unit_state(
         self, source_key: str, values: dict[str, Any] | None = None, available: bool | None = None
     ) -> dict[str, Any]:
-        """A unit's changed values, and whether it is available. One
-        value its field does not allow refuses the whole patch (400); a
+        """A unit's changed values, and whether it is available. None
+        for a field takes its value back. One value its field does not
+        allow, or one of no field, refuses the whole patch (400); a
         unit the server does not have is MassimoNotFoundError."""
         body: dict[str, Any] = {}
         if values:
@@ -380,6 +381,14 @@ class MassimoClient:
         """Remove a unit; one the server does not have is
         MassimoNotFoundError."""
         await self._send("DELETE", f"/api/v1/units/{quote(source_key, safe='')}")
+
+    async def unit_source_keys(self) -> list[str]:
+        """The source keys of the units Massimo has of this key's
+        integration, the oldest first. It changes nothing, and is a sign
+        of life: Massimo counts a source as connected while a request
+        of its own key came within the last 90 seconds."""
+        answer = await self._get("/api/v1/unit-source-keys")
+        return [str(key) for key in (answer or {}).get("source_keys") or []]
 
     async def confirm_unit_command(self, unit: str, command: str, ok: bool, error: str | None = None) -> dict[str, Any]:
         """Confirm or refuse a command to a unit, by the unit's id and the
@@ -405,15 +414,19 @@ class MassimoClient:
         """The units' stream with the integration's own key, on which the
         commands to its units come as ``unit_command``, without an id and
         never again. Nothing of the source's own units is replayed, so no
-        last id is sent."""
-        return self._stream(f"{self.url}/api/v1/units/events", "events of the units", None)
+        last id is sent. Massimo writes a line every 30 seconds; a stream
+        that brings nothing for 75 breaks, and is opened again, as
+        Massimo asks of a source within 60 to 90."""
+        return self._stream(f"{self.url}/api/v1/units/events", "events of the units", None, quiet=75)
 
-    async def _stream(self, url: str, what: str, last_event_id: str | None) -> AsyncIterator[StreamEvent]:
+    async def _stream(
+        self, url: str, what: str, last_event_id: str | None, quiet: float = 90
+    ) -> AsyncIterator[StreamEvent]:
         """An event stream of the server's, its ``open`` first."""
         headers = self._headers("text/event-stream")
         if last_event_id:
             headers["Last-Event-ID"] = last_event_id
-        timeout = aiohttp.ClientTimeout(total=None, sock_connect=10, sock_read=90)
+        timeout = aiohttp.ClientTimeout(total=None, sock_connect=10, sock_read=quiet)
         try:
             async with self._session.get(url, headers=headers, timeout=timeout) as resp:
                 await self._check(resp)

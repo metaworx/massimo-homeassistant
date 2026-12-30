@@ -102,15 +102,42 @@ async def test_one_bad_value_refuses_the_whole_patch(
     units_server: Server, client: MassimoClient, source_key: str
 ) -> None:
     """A value that is no option of its field refuses the patch, the
-    good value beside it too, and so does a value of nothing: null."""
+    good value beside it too, and so does a null for what is no field."""
     put = await client.put_unit(source_key, DESCRIPTION)
     with pytest.raises(MassimoError) as refused:
         await client.patch_unit_state(source_key, {"mode": "party", "flow": 40.0})
     assert not isinstance(refused.value, MassimoRefusedError)
     with pytest.raises(MassimoError):
-        await client.patch_unit_state(source_key, {"flow": None})
+        await client.patch_unit_state(source_key, {"flow": 40.0, "nothing": None})
     seen = await asyncio.to_thread(unit, units_server, put["id"])
     assert seen and seen["values"] == {}
+
+
+async def test_a_null_takes_a_value_back(units_server: Server, client: MassimoClient, source_key: str) -> None:
+    """A null for a field takes its value back, and one for a value the
+    unit does not hold changes nothing."""
+    put = await client.put_unit(source_key, DESCRIPTION)
+    await client.patch_unit_state(source_key, {"mode": "heating", "flow": 40.0})
+    await client.patch_unit_state(source_key, {"flow": None})
+    await client.patch_unit_state(source_key, {"flow": None})
+    seen = await asyncio.to_thread(unit, units_server, put["id"])
+    assert seen and seen["values"] == {"mode": "heating"}
+
+
+async def test_a_source_lists_its_own_keys(units_server: Server, client: MassimoClient, source_key: str) -> None:
+    """The source's own key lists the keys of its units, and reading
+    them keeps the unit connected while its stream is open."""
+    put = await client.put_unit(source_key, DESCRIPTION)
+    assert source_key in await client.unit_source_keys()
+    reading = asyncio.create_task(_commands(client, 1))
+    try:
+        await asyncio.sleep(0.5)
+        seen = await asyncio.to_thread(unit, units_server, put["id"])
+        assert seen and seen["connected"] is True
+    finally:
+        reading.cancel()
+    await client.delete_unit(source_key)
+    assert source_key not in await client.unit_source_keys()
 
 
 async def test_a_key_typed_by_hand_is_no_source(units_server: Server, socket_enabled: None) -> None:

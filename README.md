@@ -238,10 +238,12 @@ The commands to a unit are carried out one after another.
 
 - A unit is unavailable in Massimo while none of its entities can be
   reached, and after Home Assistant was stopped or the entry unloaded.
-  A Home Assistant that crashes or loses its network says nothing:
-  Massimo then goes on showing the unit as it last was.
-- A value that Home Assistant no longer knows stays in Massimo as it last
-  was, until the entity has a value again.
+- Massimo shows a unit as not connected, and refuses commands to it,
+  while Home Assistant does not answer: it expects a sign of life every
+  minute, which the integration sends. A Home Assistant that crashed or
+  lost its network shows so within a minute and a half.
+- A value that Home Assistant no longer knows, its entity unknown or out
+  of reach, is taken back in Massimo, until the entity has one again.
 - Massimo keeps at most 32 units of one Home Assistant, each of at most
   200 fields and 20 actions; an action has at most 10 parameters, a
   selection at most 50 options. A selection with more is shown as a text
