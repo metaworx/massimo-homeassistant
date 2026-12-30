@@ -25,21 +25,32 @@ docs/api-v1.md, "Units").
 - **A unit removed** is deleted at Massimo; a delete that fails is kept
   and tried again. The keys put are kept in Home Assistant's storage,
   since Massimo shows a source none of its own units.
-- **When Home Assistant stops or the entry is unloaded** every unit is
-  said to be unavailable, as far as five seconds allow. A crash says
-  nothing, and Massimo then goes on showing the unit as it was.
+- **A command** of Massimo's to a unit comes on the stream: a field to
+  set, or an action to run. A unit's commands start one after another,
+  in the order they came, each once the one before has ended or its time
+  at Massimo is over; units run beside each other. The entity's service
+  is called, and its return confirms the command; an entity that is gone
+  or unavailable, and any error of the call, refuses it with the reason.
+  A call that takes longer than Massimo waits goes on, and is confirmed
+  late, which Massimo no longer takes.
+- **When Home Assistant stops or the entry is unloaded** the commands
+  waiting or running are refused, and every unit is said to be
+  unavailable, as far as five seconds allow. A crash says nothing, and
+  Massimo then goes on showing the unit as it was.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+from collections import deque
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
 
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, STATE_UNAVAILABLE
-from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, Context, Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
@@ -56,7 +67,7 @@ from .api import (
     StreamEvent,
 )
 from .const import DOMAIN, LOGGER, RECONNECT_FIRST, RECONNECT_LAST
-from .units import EMPTY, SUBENTRY_UNIT, Unit, async_translations, build, source_key
+from .units import EMPTY, SUBENTRY_UNIT, Call, Unit, async_translations, build, cut, source_key
 
 # The repairs: what keeps every unit from Massimo, and what keeps one.
 ISSUE_MASSIMO = "units_need_massimo"
@@ -76,6 +87,16 @@ HEALTH_EVERY = timedelta(minutes=5)
 # What saying "unavailable" may take at a stop.
 STOP_WITHIN = 5
 
+# A confirmation that does not reach Massimo is sent again this long.
+CONFIRM_FOR = timedelta(minutes=5)
+
+# Why a command is refused, as Massimo's users read it.
+REFUSED_UNIT = "Home Assistant has no such heating unit"
+REFUSED_ITEM = "The heating unit has no such field or action in Home Assistant"
+REFUSED_READ_ONLY = "The field cannot be set from Massimo"
+REFUSED_GONE = "The entity is not available in Home Assistant"
+REFUSED_STOPPED = "Home Assistant stopped"
+
 # What of an entity's attributes is in a description.
 DESCRIBED = ("options", "min", "max", "step", "unit_of_measurement", "device_class", "friendly_name")
 
@@ -88,6 +109,22 @@ def storage_key(entry_id: str) -> str:
 def _text(description: dict[str, Any]) -> str:
     """A description as one text, to tell a changed one."""
     return json.dumps(description, sort_keys=True, ensure_ascii=False)
+
+
+@dataclass(slots=True, eq=False)
+class Command:
+    """A command of Massimo's to a unit: what to set or run, until when
+    Massimo waits for it, and whether its outcome has been told."""
+
+    id: str
+    unit: str
+    key: str
+    item: str
+    value: Any
+    params: dict[str, Any]
+    deadline: float
+    told: bool = False
+    call: asyncio.Task[None] | None = field(default=None, repr=False)
 
 
 class UnitExporter:
@@ -129,6 +166,11 @@ class UnitExporter:
         self._unsub_later: CALLBACK_TYPE | None = None
         self._subentries: str = ""
         self._stopped = False
+        # The commands of each unit that wait their turn, the task that
+        # starts them, and those begun and not yet told.
+        self._waiting: dict[str, deque[Command]] = {}
+        self._runners: dict[str, asyncio.Task[None]] = {}
+        self._begun: set[Command] = set()
 
     # -- starting and stopping -------------------------------------------
 
@@ -159,10 +201,39 @@ class UnitExporter:
         for task in self._tasks:
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
+        await self._refuse_commands()
         await self._say_unavailable()
 
     async def _hass_stopping(self, event: Event) -> None:
+        await self._refuse_commands()
         await self._say_unavailable()
+
+    async def _refuse_commands(self) -> None:
+        """Refuse the commands waiting or running, so that none is left
+        for Massimo to time out; a running call is ended."""
+        runners = list(self._runners.values())
+        commands = [c for queue in self._waiting.values() for c in queue] + list(self._begun)
+        calls = [c.call for c in commands if c.call is not None]
+        for task in (*runners, *calls):
+            task.cancel()
+        await asyncio.gather(*runners, *calls, return_exceptions=True)
+        self._waiting.clear()
+        self._runners.clear()
+        self._begun.clear()
+        now = self.hass.loop.time()
+        owed = [c for c in commands if not c.told and c.deadline > now]
+
+        async def refuse(command: Command) -> None:
+            try:
+                await self.client.confirm_unit_command(command.unit, command.id, False, REFUSED_STOPPED)
+            except MassimoError as err:
+                LOGGER.debug("the command %s could not be refused: %s", command.id, err)
+
+        try:
+            async with asyncio.timeout(STOP_WITHIN):
+                await asyncio.gather(*(refuse(command) for command in owed))
+        except TimeoutError:
+            LOGGER.debug("not every command could be refused in time")
 
     async def _say_unavailable(self) -> None:
         """Every unit Massimo has of this entry is unavailable from now,
@@ -396,17 +467,112 @@ class UnitExporter:
         elif event.kind == "unit_command":
             self._command(event.data)
 
-    @callback
-    def _command(self, data: Mapping[str, Any]) -> None:
-        """A command to one of the units."""
+    # -- commands ---------------------------------------------------------
 
     @callback
-    def cut_stream(self) -> None:
-        """End the stream as a broken connection would, for a test: it is
-        opened again as after any break."""
-        self.connected = False
-        self._tasks[0].cancel()
-        self._tasks[0] = self.entry.async_create_background_task(self.hass, self._follow(), f"{DOMAIN} units' stream")
+    def _command(self, data: Mapping[str, Any]) -> None:
+        """A command to one of the units: it waits its turn behind the
+        unit's commands that came before."""
+        try:
+            command = Command(
+                id=str(data["command"]),
+                unit=str(data["unit"]),
+                key=str(data["source_key"]),
+                item=str(data["item"]),
+                value=data.get("value"),
+                params=dict(data.get("params") or {}),
+                deadline=self.hass.loop.time() + float(data.get("expires_in", 0)),
+            )
+        except (KeyError, TypeError, ValueError) as err:
+            LOGGER.warning("Massimo sent a command to a heating unit that cannot be read: %r", err)
+            return
+        self._waiting.setdefault(command.key, deque()).append(command)
+        if command.key not in self._runners:
+            self._runners[command.key] = self.entry.async_create_background_task(
+                self.hass, self._run(command.key), f"{DOMAIN} unit commands {command.key}"
+            )
+
+    async def _run(self, key: str) -> None:
+        """Start a unit's commands one after another: each once the one
+        before has ended, or Massimo has stopped waiting for it."""
+        queue = self._waiting[key]
+        try:
+            while queue:
+                command = queue.popleft()
+                left = command.deadline - self.hass.loop.time()
+                if left <= 0:
+                    continue  # Massimo has ended it: neither started nor confirmed
+                self._begun.add(command)
+                command.call = self.entry.async_create_background_task(
+                    self.hass, self._carry_out(command), f"{DOMAIN} unit command {command.id}"
+                )
+                # A call still running then goes on, and confirms late.
+                await asyncio.wait({command.call}, timeout=left)
+        finally:
+            if self._runners.get(key) is asyncio.current_task():
+                del self._runners[key]
+
+    async def _carry_out(self, command: Command) -> None:
+        """Call what the command names, and tell Massimo how it went."""
+        try:
+            error = await self._call(command)
+            await self._confirm(command, error)
+        finally:
+            self._begun.discard(command)
+
+    async def _call(self, command: Command) -> str | None:
+        """Carry a command out: None where the call returned, else why
+        it is refused."""
+        if (unit := self.units.get(command.key)) is None:
+            return REFUSED_UNIT
+        sort, _, name = command.item.partition(":")
+        call: Call
+        if sort == "field" and (part := unit.parts.get(name)) is not None:
+            if part.write is None:
+                return REFUSED_READ_ONLY
+            call = part.write(command.value)
+        elif sort == "action" and (action := unit.actions.get(name)) is not None:
+            call = action.call(command.params)
+        else:
+            return REFUSED_ITEM
+        data = dict(call.data)
+        if call.entity_id is not None:
+            # Home Assistant skips an entity it cannot reach without an
+            # error: that is no command carried out.
+            state = self.hass.states.get(call.entity_id)
+            if state is None or state.state == STATE_UNAVAILABLE:
+                return REFUSED_GONE
+            data["entity_id"] = call.entity_id
+        try:
+            await self.hass.services.async_call(call.domain, call.service, data, blocking=True, context=Context())
+        except Exception as err:  # noqa: BLE001 - whatever the call raises refuses the command
+            LOGGER.debug("the command %s failed: %r", command.id, err)
+            return cut(str(err) or type(err).__name__)
+        return None
+
+    async def _confirm(self, command: Command, error: str | None) -> None:
+        """Tell Massimo a command's outcome; while Massimo cannot be
+        reached, again for five minutes."""
+        wait = RECONNECT_FIRST.total_seconds()
+        until = self.hass.loop.time() + CONFIRM_FOR.total_seconds()
+        while True:
+            try:
+                await self.client.confirm_unit_command(command.unit, command.id, error is None, error)
+            except MassimoConnectionError as err:
+                if self.hass.loop.time() + wait > until:
+                    LOGGER.warning(
+                        "Massimo was not told how the command %s to a heating unit went: %s", command.id, err
+                    )
+                    return
+                await asyncio.sleep(wait)
+                wait = min(wait * 2, RECONNECT_LAST.total_seconds())
+                continue
+            except MassimoError as err:
+                # Massimo has ended the command, or takes nothing of this
+                # key now: nothing more to tell.
+                LOGGER.debug("the command %s was not confirmed: %s", command.id, err)
+            command.told = True
+            return
 
     # -- the work ----------------------------------------------------------
 
