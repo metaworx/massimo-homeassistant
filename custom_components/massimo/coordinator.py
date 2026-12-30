@@ -31,7 +31,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_NAME
@@ -66,6 +66,9 @@ from .const import (
     THERMOSTATS,
 )
 from .title import entry_name, entry_title, key_user, title_is_automatic
+
+if TYPE_CHECKING:
+    from .unit_export import UnitExporter
 
 type MassimoConfigEntry = ConfigEntry[MassimoCoordinator]
 
@@ -198,6 +201,9 @@ class MassimoCoordinator(DataUpdateCoordinator[MassimoData]):
         self.me: dict[str, Any] = {}
         # When the server last answered a read, or sent an event.
         self.last_contact: datetime | None = None
+        # The entry's heating units at Massimo (unit_export.py), once the
+        # entry is set up.
+        self.unit_exporter: UnitExporter | None = None
 
     @override
     async def _async_update_data(self) -> MassimoData:

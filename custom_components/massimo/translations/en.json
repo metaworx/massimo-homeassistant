@@ -382,6 +382,30 @@
     "instance_pending": {
       "title": "Accept this installation in Massimo",
       "description": "Massimo at {url} accepted another installation of Home Assistant for {title}, as after a backup restored on another machine. Until its owner accepts this one under System settings → Integrations, Massimo refuses the calls made here for users and automations; reading the devices goes on."
+    },
+    "units_need_massimo": {
+      "title": "Heating units need a newer Massimo",
+      "description": "{title} has heating units, and Massimo at {url} has none yet: they need Massimo 0.23. Nothing is sent until Massimo is updated; Home Assistant notices that by itself."
+    },
+    "units_need_registration": {
+      "title": "Heating units need Home Assistant registered",
+      "description": "{title} has heating units and signs in to Massimo at {url} with a key typed by hand. Massimo takes a heating unit only from a registered Home Assistant: reconfigure the entry and choose to register."
+    },
+    "unit_empty": {
+      "title": "The heating unit {unit} has nothing to show",
+      "description": "None of the entities of the heating unit {unit} of {title} is there any more, or none can be shown in Massimo. Change the unit and pick its entities, or remove it."
+    },
+    "unit_too_large": {
+      "title": "The heating unit {unit} is too large for Massimo",
+      "description": "Massimo takes a heating unit of at most 200 fields and 20 actions, and of 64 KiB as it is sent. Change the heating unit {unit} of {title} and pick fewer entities, or split it into two units."
+    },
+    "unit_limit": {
+      "title": "Massimo has no room for the heating unit {unit}",
+      "description": "Massimo at {url} keeps at most 32 heating units of one Home Assistant, and {unit} of {title} would be one more. Remove a unit that is no longer needed, then reload the entry."
+    },
+    "unit_refused": {
+      "title": "Massimo refused the heating unit {unit}",
+      "description": "Massimo at {url} did not take the heating unit {unit} of {title}: {error}. It is tried again when the unit or one of its entities changes."
     }
   }
 }

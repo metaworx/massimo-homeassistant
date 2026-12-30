@@ -82,3 +82,23 @@ async def massimo_entry(hass: HomeAssistant, server: Any, key: str, subentries: 
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     return entry
+
+
+def unit_subentry(title: str, data: dict) -> dict:
+    """A unit as a MockConfigEntry's subentries_data takes it."""
+    return {"data": data, "subentry_type": "unit", "title": title, "unique_id": None}
+
+
+async def eventually(hass: HomeAssistant, read: Any, holds: Any, seconds: float = 20) -> Any:
+    """What read() returns once holds(it) does; read runs off the event
+    loop, as the requests to the server do."""
+    import asyncio
+
+    deadline = hass.loop.time() + seconds
+    while True:
+        value = await hass.async_add_executor_job(read)
+        if holds(value):
+            return value
+        if hass.loop.time() > deadline:
+            raise AssertionError(f"not in {seconds} s; last: {value!r}")
+        await asyncio.sleep(0.1)

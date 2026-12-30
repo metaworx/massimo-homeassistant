@@ -159,6 +159,9 @@ class Part:
     field: dict[str, Any]
     read: Callable[[State], Any] = lambda state: None
     write: Callable[[Any], Call] | None = None
+    # The call the entity takes, also where the owner left the field
+    # read-only: kept for a unit built from this one.
+    kept_write: Callable[[Any], Call] | None = None
 
     def value(self, state: State | None) -> Any:
         """The field's value in a state, or None where the state gives
@@ -446,21 +449,32 @@ def build(
     title: str,
     data: Mapping[str, Any],
     translations: Mapping[str, Mapping[str, str]] | None = None,
+    previous: Unit | None = None,
 ) -> Unit:
     """A unit from its subentry's title and data, as the entities are now.
+
+    An entity that is unavailable has lost what it offers, its options and
+    its unit of measure: its field stays as ``previous``, the unit built
+    before, has it, so that a description does not change, and Massimo
+    drop the field's value, each time a device is out of reach.
 
     A description over Massimo's 64 KiB is built again with the labels of
     its own language alone before it counts as too large.
     """
-    unit = _build(hass, key, title, data, translations or {})
+    unit = _build(hass, key, title, data, translations or {}, previous)
     if translations and check(unit.description) == TOO_LARGE:
-        unit = _build(hass, key, title, data, {})
+        unit = _build(hass, key, title, data, {}, previous)
     unit.problem = check(unit.description)
     return unit
 
 
 def _build(
-    hass: HomeAssistant, key: str, title: str, data: Mapping[str, Any], translations: Mapping[str, Mapping[str, str]]
+    hass: HomeAssistant,
+    key: str,
+    title: str,
+    data: Mapping[str, Any],
+    translations: Mapping[str, Mapping[str, str]],
+    previous: Unit | None,
 ) -> Unit:
     entities, devices = er.async_get(hass), dr.async_get(hass)
     lang = description_language(hass.config.language)
@@ -474,11 +488,17 @@ def _build(
             unit.notes.append(f"{conf.get(CONF_ENTITY)}: the entity is gone")
             continue
         state = hass.states.get(entry.entity_id)
-        part = _part(entry, state, lang, translations)
+        before = previous.parts.get(entry.id) if previous else None
+        if before is not None and (state is None or state.state == STATE_UNAVAILABLE):
+            kept = {name: value for name, value in before.field.items() if name not in ("writable", "role", "group")}
+            part = Part(before.key, entry.entity_id, kept, before.read, before.kept_write)
+        else:
+            part = _part(entry, state, lang, translations)
         if part is None:
             unit.notes.append(f"{entry.entity_id}: no field can be made of a {entry.domain}")
             continue
         described = part.field
+        part.kept_write = part.write
         if conf.get(CONF_WRITABLE, True) and part.write is not None:
             described["writable"] = True
         else:

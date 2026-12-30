@@ -382,6 +382,30 @@
     "instance_pending": {
       "title": "Diese Installation in Massimo annehmen",
       "description": "Massimo unter {url} hat für {title} eine andere Installation von Home Assistant angenommen, wie nach einem auf einem anderen Rechner wiederhergestellten Backup. Bis sein Eigentümer diese unter Systemeinstellungen → Integrationen annimmt, lehnt Massimo die Aufrufe ab, die hier für Benutzer und Automationen gemacht werden; das Lesen der Geräte geht weiter."
+    },
+    "units_need_massimo": {
+      "title": "Heizeinheiten brauchen ein neueres Massimo",
+      "description": "{title} hat Heizeinheiten, und Massimo unter {url} kennt noch keine: sie brauchen Massimo 0.23. Bis Massimo aktualisiert ist, wird nichts gesendet; Home Assistant bemerkt das von selbst."
+    },
+    "units_need_registration": {
+      "title": "Heizeinheiten brauchen ein registriertes Home Assistant",
+      "description": "{title} hat Heizeinheiten und meldet sich bei Massimo unter {url} mit einem von Hand eingegebenen Schlüssel an. Massimo nimmt eine Heizeinheit nur von einem registrierten Home Assistant an: konfiguriere den Eintrag neu und wähle die Registrierung."
+    },
+    "unit_empty": {
+      "title": "Die Heizeinheit {unit} hat nichts zu zeigen",
+      "description": "Keine der Entitäten der Heizeinheit {unit} von {title} ist mehr vorhanden, oder keine lässt sich in Massimo zeigen. Ändere die Einheit und wähle ihre Entitäten, oder entferne sie."
+    },
+    "unit_too_large": {
+      "title": "Die Heizeinheit {unit} ist für Massimo zu gross",
+      "description": "Massimo nimmt eine Heizeinheit mit höchstens 200 Feldern und 20 Aktionen an, und mit 64 KiB beim Senden. Ändere die Heizeinheit {unit} von {title} und wähle weniger Entitäten, oder teile sie in zwei Einheiten."
+    },
+    "unit_limit": {
+      "title": "Massimo hat keinen Platz für die Heizeinheit {unit}",
+      "description": "Massimo unter {url} führt höchstens 32 Heizeinheiten eines Home Assistant, und {unit} von {title} wäre eine mehr. Entferne eine Einheit, die nicht mehr gebraucht wird, und lade den Eintrag neu."
+    },
+    "unit_refused": {
+      "title": "Massimo hat die Heizeinheit {unit} abgelehnt",
+      "description": "Massimo unter {url} hat die Heizeinheit {unit} von {title} nicht angenommen: {error}. Sie wird erneut versucht, sobald sich die Einheit oder eine ihrer Entitäten ändert."
     }
   }
 }

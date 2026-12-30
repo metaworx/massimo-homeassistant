@@ -252,3 +252,19 @@ async def test_massimo_takes_what_is_built(hass: HomeAssistant, units_server: Se
     assert seen and seen["label"] == "Pellet boiler" and seen["values"] == made.values(hass)
     assert [g["label"] for g in seen["groups"]] == ["Boiler", "Buffer"]
     assert {f["key"]: f["type"] for f in seen["fields"]} == {p.key: p.field["type"] for p in made.parts.values()}
+
+
+async def test_an_unavailable_entity_keeps_its_field(hass: HomeAssistant) -> None:
+    """An unavailable entity has lost its options and its unit of
+    measure; built again from the unit before, its field stays as it was,
+    so that Massimo keeps its value."""
+    mode = entity(hass, "select", "Mode", "heating", attributes={"options": MODES})
+    flow = entity(hass, "sensor", "Flow", "60", attributes={"unit_of_measurement": "°C"})
+    data = unit_data(mode, flow, roles={mode.id: "mode"})
+    first = build(hass, "u1", "Boiler", data)
+    for entry in (mode, flow):
+        hass.states.async_set(entry.entity_id, "unavailable")
+    assert build(hass, "u1", "Boiler", data).description != first.description
+    again = build(hass, "u1", "Boiler", data, None, first)
+    assert again.description == first.description
+    assert again.parts[mode.id].write is not None and again.values(hass) == {}
