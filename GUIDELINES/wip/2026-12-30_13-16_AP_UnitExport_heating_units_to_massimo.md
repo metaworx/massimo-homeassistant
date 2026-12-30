@@ -1,10 +1,11 @@
-# AP UnitExport v1.0: Heating units to Massimo
+# AP UnitExport v1.1: Heating units to Massimo
 
 ## TL;DR
 
 Home Assistant becomes a source of Massimo's heating units: the owner picks
 entities, the integration describes them to Massimo, keeps their values
 current, and carries out the commands Massimo sends back.
+Blocks 1 to 8 are built; Block 10 follows what Massimo decided since.
 
 - a unit → a config subentry of the Massimo entry, "Heating unit" (D1)
 - its fields → the picked entities, grouped by their devices (D2, D3)
@@ -13,10 +14,10 @@ current, and carries out the commands Massimo sends back.
 - one units stream with the entry's own key; after every connection the
   descriptions and the whole state again
 - `unit_command` → a service call → confirmed or refused (D7, D8)
-- Massimo without `units` (before 0.23), or a key typed by hand →
-  nothing sent, a repair says why
-- tests against a real `massimo` of `feat/heatsource`, skipped on a
-  channel without `units` (D9)
+- Massimo without `units`, or a key typed by hand → a repair, nothing sent
+- new: a request every 45 s → the units stay connected (HeatSource.D42)
+- new: a lost value → `null`, taken back in Massimo (HeatSource.D39)
+- new: own keys listed after a connection → strays deleted (HeatSource.D41)
 
 ### Blocks
 
@@ -29,6 +30,7 @@ current, and carries out the commands Massimo sends back.
 7. `climate` and `water_heater` entities as fields (D4)
 8. Documents: README, changelog, `CONTRIBUTING.md`
 9. Trial on breno, on the owner's word
+10. The source's contract since: sign of life, `null`, own keys
 
 ## Discussion
 
@@ -523,6 +525,25 @@ into `GUIDELINES/temp/massimo-heatsource/`, then `make ui` and
 4. **Verification:** `changelog.sh check`, `check-citations.sh`,
    `sync-docs.sh --check`; the full test gate and lint of the contract.
 
+### Decided in AP HeatSource since (2026-12-30)
+
+The owner took HeatSource.D39-A, D40-A and D41-A, and D42-B besides;
+they are merged into Massimo's `feat/heatsource` with its #1160, and
+Block 10 replaces the three workarounds above with them:
+
+1. **D39-A:** a `null` for a field in a state patch takes its value
+   back; a `null` for a key that is no field refuses the whole patch.
+2. **D40-A:** a unit's answers carry `connected`, what the server sees
+   of the source. A command to a unit not connected for more than 15 s
+   is refused with `409` `unit_not_connected`; the source sees nothing
+   of it. `available` stays the source's word.
+3. **D42-B:** connected means an open units stream of the source's own
+   key **and** a request with that key within the last 90 s. A source
+   sends one at least every 60 s, and opens its stream again where it
+   read nothing on it for 60 to 90 s.
+4. **D41-A:** `GET /api/v1/unit-source-keys` with the source's own key
+   answers `{"source_keys": […]}`, the live units, the oldest first.
+
 ### Block 9: Trial on breno
 
 After the pull request of Blocks 1 to 8 is merged, since `distro/devel`
@@ -531,6 +552,41 @@ word: `distro/devel` on
 the Pi against a Massimo with `units`, one unit of the owner's heat
 source, read-only fields first, then one command the owner names.
 Nothing is sent to a real device before that word.
+
+### Block 10: The source's contract since (HeatSource.D39 to D42)
+
+1. **Sign of life** (`unit_export.py`, `api.py`): while the units'
+   stream is open, the source's own keys are read every 45 s
+   (`unit_source_keys`): a request of the entry's own key that needs no
+   unit and changes nothing, inside Massimo's 60 s. One that fails for
+   the connection is left to the next; the stream's own reconnection
+   says the rest.
+   The units' stream is opened again where nothing was read on it for
+   75 s (Massimo sends a line every 30 s).
+2. **A value taken back** (`unit_export.py`): a field that had a value
+   in Massimo and has none now - its entity `unknown`, `unavailable` or
+   with a state that is no value of its type - is sent as `null` in the
+   next patch; a whole state names every field, with its value or
+   `null`, so that nothing stale is left after a description.
+   The field itself stays as it was (the run's NOTE, point 1).
+3. **Own keys** (`unit_export.py`): after each connection, once the
+   descriptions are put, the keys Massimo lists that are no unit of the
+   entry are deleted there, as a removed unit is.
+   The keys kept in storage stay, for the entry's removal while Massimo
+   cannot be reached.
+4. **Not connected:** nothing to build: Massimo refuses the command.
+   The test that makes a command while the stream is down stays inside
+   the 15 s.
+5. **Tests:** a unit is `connected` and stays so over more than one
+   sign of life, with the interval shortened by the test; a value taken
+   back; a `null` for no field refused (`tests/test_unit_api.py`); a
+   unit put under a key the entry does not have is gone after the next
+   connection.
+6. **Documents:** the README's limits as they then stand: a crashed
+   Home Assistant shows as not connected, a lost value is taken back.
+   The changelog's bullet stands.
+7. **Verification:** the suite against Massimo's `feat/heatsource` at
+   its #1160 and against `release/devel`; ruff; hassfest.
 
 ## Proposed commit message
 
@@ -552,9 +608,31 @@ Assisted-by: claude-code:claude-fable-5-2
 
 Each block's commit message is written with the block.
 
+For revision v1.1, committed on its own before Block 10:
+
+```
+chore(aps): +UnitExport v1.1
+
+Block 10 follows what Massimo's AP HeatSource decided since.
+
+Key changes:
+- Block 10: a sign of life every 45 s, a lost value taken back with
+  null, the source's own keys listed and strays deleted
+- the three workarounds of v1.0 are replaced by HeatSource's D39-A to
+  D42-B
+
+File-revision-v1: GUIDELINES/wip/2026-12-30_13-16_AP_UnitExport_heating_units_to_massimo.md::v1.1::2026-12-30::TL;DR, Discussion, Block 10::what Massimo decided since
+Assisted-by: claude-code:claude-fable-5-2
+```
+
 ## Change History
 
 - v1.0 (2026-12-30): the plan, from the server's contract on Massimo's
   `feat/heatsource` at its #1144; D1 to D12 open; three points asked of
   AP HeatSource, its D39 to D41; reviewed by a second agent before it
   was presented, its findings folded in.
+- v1.1 (2026-12-30): Block 10 added, on the owner's `PLAN++`: Massimo's
+  AP HeatSource took its D39-A, D40-A, D41-A and D42-B and merged them
+  (its #1160), which replace the three workarounds of v1.0. Blocks 1 to
+  8 are built and stand as they are; Block 9 is still the owner's to
+  start.
