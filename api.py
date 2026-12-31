@@ -19,7 +19,10 @@ import aiohttp
 
 
 class MassimoError(Exception):
-    """An error the server answered or a request that failed."""
+    """An error the server answered or a request that failed; ``code`` is
+    the answer's code where it carried one, such as unit_unknown."""
+
+    code: str | None = None
 
 
 class MassimoConnectionError(MassimoError):
@@ -123,6 +126,10 @@ def on_behalf(
     return "; ".join(parts)
 
 
+# The codes of a 400 that refuse the call itself, a link of the chain (the
+# header); any other 400 is about what was sent.
+REFUSALS = frozenset({"bad_header"})
+
 # A write waits for the Cube's answer, up to two minutes when the radio
 # budget is spent (Massimo's docs/api-v1.md, the setpoint routes).
 WRITE_TIMEOUT = 130
@@ -172,28 +179,30 @@ class MassimoClient:
 
     @staticmethod
     async def _check(resp: aiohttp.ClientResponse) -> None:
-        if resp.status in (400, 401, 403):
-            text = (await resp.text()).strip()
-            try:
-                code = json.loads(text).get("code")
-            except ValueError, AttributeError:
-                code = None
+        if resp.status < 400:
+            return
+        text = (await resp.text()).strip()
+        try:
+            answer = json.loads(text)
+        except ValueError:
+            answer = None
+        if not isinstance(answer, dict):
+            answer = {}
+        code = answer.get("code") if isinstance(answer.get("code"), str) else None
+        message = f"{resp.status}: {text}"
+        err: MassimoError
+        if resp.status in (401, 403) or (resp.status == 400 and code in REFUSALS):
             if code and resp.status != 401:
-                raise MassimoRefusedError(f"{resp.status}: {text}", code)
-            if resp.status != 400:
-                raise MassimoAuthError(f"{resp.status}: {text}")
-            raise MassimoError(f"400: {text}")
+                raise MassimoRefusedError(message, code)
+            raise MassimoAuthError(message)
         if resp.status == 412:
-            text = (await resp.text()).strip()
-            try:
-                etag = json.loads(text).get("etag")
-            except ValueError, AttributeError:
-                etag = None
-            raise MassimoChangedError(f"412: {text}", etag or resp.headers.get("ETag", "").strip('"') or None)
-        if resp.status == 404:
-            raise MassimoNotFoundError(f"404: {(await resp.text()).strip()}")
-        if resp.status >= 400:
-            raise MassimoError(f"{resp.status}: {(await resp.text()).strip()}")
+            err = MassimoChangedError(message, answer.get("etag") or resp.headers.get("ETag", "").strip('"') or None)
+        elif resp.status == 404:
+            err = MassimoNotFoundError(message)
+        else:
+            err = MassimoError(message)
+        err.code = code
+        raise err
 
     async def _get(self, path: str) -> Any:
         try:
@@ -330,18 +339,94 @@ class MassimoClient:
             "PUT", f"/api/v1/cubes/{quote(serial)}/devices/{quote(rf_address)}/lock", {"locked": locked}
         )
 
-    async def events(self, serial: str, last_event_id: str | None = None) -> AsyncIterator[StreamEvent]:
+    async def _send(self, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
+        """A write that is safe to repeat as it is, a unit's description,
+        state, removal or a command's confirmation: sent again once where
+        its answer was lost, and no command of the server's."""
+        for attempt in (1, 2):
+            try:
+                async with self._session.request(
+                    method, self.url + path, json=body, headers=self._headers(), timeout=self._timeout
+                ) as resp:
+                    await self._check(resp)
+                    return await resp.json(content_type=None)
+            except (aiohttp.ClientError, TimeoutError) as err:
+                if attempt == 2:
+                    raise MassimoConnectionError(f"{path}: {err}") from err
+                await asyncio.sleep(1)
+        return None
+
+    async def put_unit(self, source_key: str, description: dict[str, Any]) -> dict[str, Any]:
+        """Put a heating unit's whole description under the source's own
+        key (Massimo's docs/api-v1.md, "Units"): a new unit, or the change
+        of the one there is. The answer has the unit's ``id``. Only a
+        registered integration's own key may: unit_source_only else."""
+        return await self._send("PUT", f"/api/v1/units/{quote(source_key, safe='')}", description)
+
+    async def patch_unit_state(
+        self, source_key: str, values: dict[str, Any] | None = None, available: bool | None = None
+    ) -> dict[str, Any]:
+        """A unit's changed values, and whether it is available. None
+        for a field takes its value back. One value its field does not
+        allow, or one of no field, refuses the whole patch (400); a
+        unit the server does not have is MassimoNotFoundError."""
+        body: dict[str, Any] = {}
+        if values:
+            body["values"] = values
+        if available is not None:
+            body["available"] = available
+        return await self._send("PATCH", f"/api/v1/units/{quote(source_key, safe='')}/state", body)
+
+    async def delete_unit(self, source_key: str) -> None:
+        """Remove a unit; one the server does not have is
+        MassimoNotFoundError."""
+        await self._send("DELETE", f"/api/v1/units/{quote(source_key, safe='')}")
+
+    async def unit_source_keys(self) -> list[str]:
+        """The source keys of the units Massimo has of this key's
+        integration, the oldest first. It changes nothing, and is a sign
+        of life: Massimo counts a source as connected while a request
+        of its own key came within the last 90 seconds."""
+        answer = await self._get("/api/v1/unit-source-keys")
+        return [str(key) for key in (answer or {}).get("source_keys") or []]
+
+    async def confirm_unit_command(self, unit: str, command: str, ok: bool, error: str | None = None) -> dict[str, Any]:
+        """Confirm or refuse a command to a unit, by the unit's id and the
+        command's: the answer has the state the command has. The first
+        confirmation ends the command."""
+        body: dict[str, Any] = {"ok": ok}
+        if not ok and error:
+            body["error"] = error
+        path = f"/api/v1/units/{quote(unit, safe='')}/commands/{quote(command, safe='')}"
+        return await self._send("POST", path, body)
+
+    def events(self, serial: str, last_event_id: str | None = None) -> AsyncIterator[StreamEvent]:
         """A Cube's event stream, from the last id read where one is given.
 
         The stream ends when the server ends it; the caller reconnects with
         the last id it read. A comment every 30 seconds keeps it alive, so a
         read that waits much longer means a dead connection.
         """
+        url = f"{self.url}/api/v1/cubes/{quote(serial)}/events?devices={self.devices}"
+        return self._stream(url, f"events of {serial}", last_event_id)
+
+    def unit_events(self) -> AsyncIterator[StreamEvent]:
+        """The units' stream with the integration's own key, on which the
+        commands to its units come as ``unit_command``, without an id and
+        never again. Nothing of the source's own units is replayed, so no
+        last id is sent. Massimo writes a line every 30 seconds; a stream
+        that brings nothing for 75 breaks, and is opened again, as
+        Massimo asks of a source within 60 to 90."""
+        return self._stream(f"{self.url}/api/v1/units/events", "events of the units", None, quiet=75)
+
+    async def _stream(
+        self, url: str, what: str, last_event_id: str | None, quiet: float = 90
+    ) -> AsyncIterator[StreamEvent]:
+        """An event stream of the server's, its ``open`` first."""
         headers = self._headers("text/event-stream")
         if last_event_id:
             headers["Last-Event-ID"] = last_event_id
-        timeout = aiohttp.ClientTimeout(total=None, sock_connect=10, sock_read=90)
-        url = f"{self.url}/api/v1/cubes/{quote(serial)}/events?devices={self.devices}"
+        timeout = aiohttp.ClientTimeout(total=None, sock_connect=10, sock_read=quiet)
         try:
             async with self._session.get(url, headers=headers, timeout=timeout) as resp:
                 await self._check(resp)
@@ -371,4 +456,4 @@ class MassimoClient:
                     elif field == "id":
                         event_id = value
         except (aiohttp.ClientError, TimeoutError) as err:
-            raise MassimoConnectionError(f"events of {serial}: {err}") from err
+            raise MassimoConnectionError(f"{what}: {err}") from err

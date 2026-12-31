@@ -79,6 +79,126 @@
       "reconfigure_successful": "The entry is changed."
     }
   },
+  "config_subentries": {
+    "unit": {
+      "entry_type": "Heating unit",
+      "initiate_flow": {
+        "user": "Add heating unit",
+        "reconfigure": "Change heating unit"
+      },
+      "step": {
+        "unit": {
+          "title": "Heating unit",
+          "description": "A heating unit is a heat source of Home Assistant's, such as a boiler or a heat pump, that Massimo shows beside its rooms. Massimo's users see its values, and those who may control units set what you allow.",
+          "data": {
+            "name": "Name",
+            "devices": "Devices"
+          },
+          "data_description": {
+            "name": "The unit's name in Massimo.",
+            "devices": "Their entities are suggested in the next step; a heat source may be several devices."
+          }
+        },
+        "entities": {
+          "title": "Entities",
+          "description": "Each entity becomes a field of the unit in Massimo, grouped by its device, and each button an action.",
+          "data": {
+            "entities": "Entities"
+          },
+          "data_description": {
+            "entities": "Sensors and binary sensors are shown; selects, switches, numbers, dates and texts can also be set from Massimo; a thermostat or a water heater gives its mode, its target and what it measures; a button becomes an action."
+          }
+        },
+        "roles": {
+          "title": "Roles",
+          "description": "A role tells Massimo which field is which, so that it can show the operating mode or a fault where it shows the unit. Each role is given once, and none is needed.",
+          "data": {
+            "mode": "Operating mode",
+            "activity": "Activity",
+            "state": "System state",
+            "fault": "Fault",
+            "fault_text": "Fault text",
+            "connection": "Connection",
+            "outside_temp": "Outside temperature",
+            "room_temp": "Room temperature",
+            "room_target": "Room target temperature",
+            "dhw_temp": "Hot water temperature",
+            "read_only": "Not set from Massimo"
+          },
+          "data_description": {
+            "read_only": "Fields that Massimo shows and its users cannot set."
+          }
+        },
+        "actions": {
+          "title": "Actions",
+          "description": "An action is something Massimo's users can start at the unit. Each button among the entities is one already ({count}). You can add a service or a script, and choose which of its fields the person in Massimo fills in.\n\nAdded so far: {actions}",
+          "menu_options": {
+            "action": "Add a service or a script",
+            "remove_action": "Remove added actions",
+            "finish": "Finish"
+          }
+        },
+        "action": {
+          "title": "Action",
+          "description": "The service or script that Massimo's users can start, and what it always gets.",
+          "data": {
+            "name": "Name",
+            "service": "Service or script",
+            "target": "Entity it acts on",
+            "data": "Fixed data",
+            "confirm": "Ask before it starts",
+            "key": "Key"
+          },
+          "data_description": {
+            "name": "The action's name in Massimo.",
+            "service": "As in an automation, such as script.hot_water_once.",
+            "target": "Only for a service that acts on an entity.",
+            "data": "The fields that always get the same value. The others can be left to the person in Massimo in the next step.",
+            "confirm": "Massimo asks its user to confirm before it sends the action.",
+            "key": "The name by which Massimo knows the action: small letters, digits, and _ . : -. Left empty, it is made from the name."
+          }
+        },
+        "action_params": {
+          "title": "Parameters of {name}",
+          "description": "The fields of {service} that the person in Massimo fills in each time. Massimo asks for every one of them. A field that is neither chosen here nor given a fixed value is left out of the call.",
+          "data": {
+            "params": "Filled in from Massimo"
+          },
+          "data_description": {
+            "params": "Numbers, selections of one option, switches, texts and dates can be filled in; other fields need a fixed value."
+          }
+        },
+        "remove_action": {
+          "title": "Remove actions",
+          "data": {
+            "actions": "Actions to remove"
+          },
+          "data_description": {
+            "actions": "A button is removed by taking it out of the unit's entities."
+          }
+        }
+      },
+      "error": {
+        "no_entities": "Pick at least one entity.",
+        "too_many_entities": "A unit has at most 200 fields.",
+        "no_unique_id": "One of the entities has no unique ID, so Home Assistant keeps no record of it.",
+        "own_entity": "Massimo's own entities are no heating unit.",
+        "role_twice": "One entity has two roles; a field has one.",
+        "no_name": "Give the action a name.",
+        "no_service": "Home Assistant has no such service or script.",
+        "bad_key": "A key is 1 to 128 small letters, digits, and _ . : -.",
+        "key_taken": "Another action of this unit has that key.",
+        "bad_data": "The fixed data is a list of fields and their values.",
+        "too_many_params": "An action has at most 10 parameters."
+      },
+      "abort": {
+        "not_loaded": "The Massimo entry is not loaded.",
+        "units_need_massimo": "This Massimo has no heating units yet: they need Massimo 0.23.",
+        "units_need_registration": "Heating units need Home Assistant registered with Massimo: reconfigure the entry and choose to register.",
+        "reconfigure_successful": "The heating unit is changed."
+      }
+    }
+  },
   "entity": {
     "binary_sensor": {
       "connected": {
@@ -316,6 +436,30 @@
     "instance_pending": {
       "title": "Accept this installation in Massimo",
       "description": "Massimo at {url} accepted another installation of Home Assistant for {title}, as after a backup restored on another machine. Until its owner accepts this one under System settings → Integrations, Massimo refuses the calls made here for users and automations; reading the devices goes on."
+    },
+    "units_need_massimo": {
+      "title": "Heating units need a newer Massimo",
+      "description": "{title} has heating units, and Massimo at {url} has none yet: they need Massimo 0.23. Nothing is sent until Massimo is updated; Home Assistant notices that by itself."
+    },
+    "units_need_registration": {
+      "title": "Heating units need Home Assistant registered",
+      "description": "{title} has heating units and signs in to Massimo at {url} with a key typed by hand. Massimo takes a heating unit only from a registered Home Assistant: reconfigure the entry and choose to register."
+    },
+    "unit_empty": {
+      "title": "The heating unit {unit} has nothing to show",
+      "description": "None of the entities of the heating unit {unit} of {title} is there any more, or none can be shown in Massimo. Change the unit and pick its entities, or remove it."
+    },
+    "unit_too_large": {
+      "title": "The heating unit {unit} is too large for Massimo",
+      "description": "Massimo takes a heating unit of at most 200 fields and 20 actions, and of 64 KiB as it is sent. Change the heating unit {unit} of {title} and pick fewer entities, or split it into two units."
+    },
+    "unit_limit": {
+      "title": "Massimo has no room for the heating unit {unit}",
+      "description": "Massimo at {url} keeps at most 32 heating units of one Home Assistant, and {unit} of {title} would be one more. Remove a unit that is no longer needed, then reload the entry."
+    },
+    "unit_refused": {
+      "title": "Massimo refused the heating unit {unit}",
+      "description": "Massimo at {url} did not take the heating unit {unit} of {title}: {error}. It is tried again when the unit or one of its entities changes."
     }
   }
 }

@@ -10,6 +10,6 @@
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/metaworx/massimo-homeassistant/issues",
   "requirements": [],
-  "version": "0.0.0-dev.74+gbe6ef28",
+  "version": "0.0.0-dev.89+gc1e336e",
   "zeroconf": ["_massimo._tcp.local."]
 }
