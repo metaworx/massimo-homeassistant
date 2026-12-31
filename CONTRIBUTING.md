@@ -15,7 +15,13 @@ Python 3.14 through [uv](https://docs.astral.sh/uv/):
 uv python install 3.14
 uv venv --python-preference only-managed --python 3.14 .venv
 VIRTUAL_ENV=.venv uv pip install -r requirements_test.txt
+VIRTUAL_ENV=.venv uv pip install -r requirements_test.txt -c "$(.venv/bin/python tools/ha_constraints.py)"
 ```
+
+The second install puts everything under the versions that Home Assistant
+pins for itself (`tools/ha_constraints.py` prints where):
+the test harness names no version of what Home Assistant's components need,
+and a newer one can be one it does not start with. CI does the same.
 
 Under WSL, keep `--python-preference only-managed`:
 a plain `uv venv --python 3.14` can take the Windows Python and make a Windows
@@ -76,6 +82,20 @@ one job per commit - or from the branch, tag or commit a manual run names;
 "Tests passed against Massimo" is the check that sums them up.
 So a change that needs something new in Massimo waits until Massimo's
 devel build has it, and skips it where an older channel has not.
+
+The tests of the heating units (`tests/test_unit_*.py`) need a Massimo
+with the feature `units`, Massimo 0.23: the fixture `units_server` skips
+them on an older one, where only what an older Massimo is told and shown
+is tested.
+They provide units as the tests' integration and read them back, set
+fields and run actions with the owner token, as a user of Massimo's would.
+The entities are made in the registry with a state and no platform
+(`tests/units_common.py`), and the services a command calls are stand-ins
+registered after the entry is set up, since its platforms bring their
+domains' own.
+A test that reads Home Assistant's descriptions of its services takes the
+fixture `service_descriptions`: the harness lacks what some of Home
+Assistant's base components import.
 
 Then Home Assistant's own check of the integration:
 

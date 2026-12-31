@@ -34,9 +34,11 @@ from homeassistant.config_entries import (
     ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
+    ConfigSubentryFlow,
 )
 from homeassistant.const import CONF_API_KEY, CONF_NAME, CONF_URL, CONF_VERIFY_SSL
 from homeassistant.const import __version__ as HA_VERSION
+from homeassistant.core import callback
 from homeassistant.helpers import instance_id
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.network import NoURLAvailableError, get_url
@@ -53,6 +55,8 @@ from .api import (
 from .const import CONF_ANNOUNCED, CONF_AUTO_TITLE, CONF_REGISTERED, CONF_REGISTRATION_NAME, DOMAIN, LOGGER
 from .coordinator import has_feature
 from .title import entry_name, entry_title, key_user, title_is_automatic
+from .unit_flow import UnitSubentryFlow
+from .units import SUBENTRY_UNIT
 
 # What the integration needs at least: reading. Setpoints and week
 # programmes need setpoint and configure, which the role integration has.
@@ -85,6 +89,13 @@ class MassimoConfigFlow(ConfigFlow, domain=DOMAIN):
     entry_name: str | None = None
     _request: dict[str, Any] | None = None
     _collect: asyncio.Task[str] | None = None
+
+    @classmethod
+    @callback
+    @override
+    def async_get_supported_subentry_types(cls, config_entry: ConfigEntry) -> dict[str, type[ConfigSubentryFlow]]:
+        """A heating unit is a subentry of the entry (unit_flow.py)."""
+        return {SUBENTRY_UNIT: UnitSubentryFlow}
 
     def _client(self, key: str | None = None, url: str | None = None) -> MassimoClient:
         session = async_get_clientsession(self.hass, verify_ssl=self.verify_ssl)

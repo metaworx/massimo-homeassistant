@@ -28,6 +28,7 @@ import secrets
 import shutil
 import subprocess
 import time
+import urllib.error
 import urllib.request
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -98,6 +99,32 @@ def http(
     with urllib.request.urlopen(req, timeout=130) as resp:
         raw = resp.read()
     return json.loads(raw) if raw else None
+
+
+# The owner's password on a server that asks for one, by the server's
+# address: made when it first asks, never written anywhere.
+_PASSWORDS: dict[str, str] = {}
+
+
+def owner_http(method: str, url: str, owner: str, body: object | None = None) -> object:
+    """A request of the owner's that gives access, such as approving an
+    integration: a newer Massimo asks for the owner's password with it
+    (its docs/api-v1.md, "The password asked again"), so the owner is given
+    a first password, which asks nothing, and the request goes again with
+    a proof of it; an older Massimo just answers."""
+    try:
+        return http(method, url, owner, body)
+    except urllib.error.HTTPError as err:
+        answer = json.loads(err.read() or b"{}") if err.code == 403 else {}
+        if answer.get("code") != "password_needed":
+            raise
+    base, user = url.split("/api/")[0], answer["params"]["user"]
+    if base not in _PASSWORDS:
+        _PASSWORDS[base] = secrets.token_urlsafe(18)
+        http("PUT", f"{base}/api/v1/users/{user}", owner, {"password": _PASSWORDS[base]})
+    login = {"user": user, "password": _PASSWORDS[base], "purpose": "proof"}
+    proof = http("POST", base + "/api/v1/login", None, login)["proof"]  # type: ignore[index]
+    return http(method, url, owner, body, {"X-Massimo-Password-Proof": proof})
 
 
 @pytest.fixture(scope="session")
@@ -224,7 +251,7 @@ def register(url: str, owner: str, name: str, instance: str = INSTANCE) -> tuple
         {"kind": "homeassistant", "name": name, "instance_id": instance, "url": "", "version": "test"},
     )
     uuid, code = request["id"], request["code"]  # type: ignore[index]
-    http("POST", f"{url}/api/v1/integrations/{uuid}/approve", owner, {})
+    owner_http("POST", f"{url}/api/v1/integrations/{uuid}/approve", owner, {})
     collected = http("GET", f"{url}/api/v1/integrations/requests/{uuid}?code={code}", None)
     return collected["key"], uuid  # type: ignore[index]
 
@@ -272,3 +299,68 @@ def stream_has_ids(server: Server) -> bool:
     except TimeoutError:
         pass  # the burst ended without an id, and nothing came after it
     return False
+
+
+def has_units(server: Server) -> bool:
+    """Whether the server has heating units (its feature ``units``,
+    Massimo 0.23): the unit tests skip without."""
+    features = http("GET", server.url + "/healthz", None).get("features") or {}  # type: ignore[union-attr]
+    return "units" in features
+
+
+@pytest.fixture
+def units_server(massimo_server: Server, socket_enabled: None) -> Server:
+    """The server, for a test that needs heating units."""
+    if not has_units(massimo_server):
+        pytest.skip("this Massimo has no heating units (the feature units)")
+    return massimo_server
+
+
+def units(server: Server) -> list[dict]:
+    """The heating units as the owner reads them; a source never reads
+    its own."""
+    return http("GET", server.url + "/api/v1/units", server.owner)  # type: ignore[return-value]
+
+
+def unit(server: Server, unit_id: str) -> dict | None:
+    """One unit as the owner reads it, or None where the server has none."""
+    return next((u for u in units(server) if u["id"] == unit_id), None)
+
+
+def set_unit_field(server: Server, unit_id: str, field: str, value: object) -> dict:
+    """A command to a unit as a user with units.control sends it: the
+    command's id and state."""
+    return http("POST", f"{server.url}/api/v1/units/{unit_id}/set", server.owner, {"field": field, "value": value})  # type: ignore[return-value]
+
+
+def run_unit_action(server: Server, unit_id: str, key: str, params: dict | None = None) -> dict:
+    """An action of a unit run as a user with units.control runs it."""
+    return http("POST", f"{server.url}/api/v1/units/{unit_id}/actions/{key}", server.owner, {"params": params or {}})  # type: ignore[return-value]
+
+
+def command(server: Server, command_id: str) -> dict:
+    """A command as the owner reads it: its state and result."""
+    return http("GET", f"{server.url}/api/v1/commands/{command_id}", server.owner)  # type: ignore[return-value]
+
+
+@pytest.fixture
+def service_descriptions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Home Assistant's descriptions of its services, readable here.
+
+    Reading them imports every base component, to check the features a
+    services.yaml names, and the test harness lacks what some of those
+    need (conversation's hassil, camera's turbojpeg), as a full Home
+    Assistant does not. The ones that cannot be imported are left out,
+    which at worst leaves their own services without a description."""
+    import importlib
+
+    from homeassistant.helpers import service
+
+    names = ("alarm_control_panel", "climate", "cover", "fan", "humidifier", "light", "lock", "water_heater")
+    components = {}
+    for name in names:
+        try:
+            components[name] = importlib.import_module(f"homeassistant.components.{name}")
+        except ImportError:
+            continue
+    monkeypatch.setattr(service, "_base_components", lambda: components)
