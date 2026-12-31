@@ -15,7 +15,13 @@ Python 3.14 through [uv](https://docs.astral.sh/uv/):
 uv python install 3.14
 uv venv --python-preference only-managed --python 3.14 .venv
 VIRTUAL_ENV=.venv uv pip install -r requirements_test.txt
+VIRTUAL_ENV=.venv uv pip install -r requirements_test.txt -c "$(.venv/bin/python tools/ha_constraints.py)"
 ```
+
+The second install puts everything under the versions that Home Assistant
+pins for itself (`tools/ha_constraints.py` prints where):
+the test harness names no version of what Home Assistant's components need,
+and a newer one can be one it does not start with. CI does the same.
 
 Under WSL, keep `--python-preference only-managed`:
 a plain `uv venv --python 3.14` can take the Windows Python and make a Windows
