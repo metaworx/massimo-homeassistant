@@ -20,6 +20,7 @@ from .coordinator import MassimoConfigEntry, MassimoCoordinator
 from .entity import register_cubes, server_id
 from .frontend import async_register_frontend
 from .services import async_register_services
+from .unit_export import UnitExporter, async_remove_units
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -54,12 +55,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: MassimoConfigEntry) -> b
     await async_register_frontend(hass)
     coordinator.start_streams()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    coordinator.unit_exporter = UnitExporter(hass, entry, client)
+    await coordinator.unit_exporter.async_start()
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: MassimoConfigEntry) -> bool:
-    """Stop following the server; the entry's background tasks end with it."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    """Stop following the server; the entry's background tasks end with it.
+    Its heating units are said to be unavailable in Massimo."""
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        return False
+    if entry.runtime_data.unit_exporter is not None:
+        await entry.runtime_data.unit_exporter.async_stop()
+    return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: MassimoConfigEntry) -> None:
+    """The entry is removed: its heating units are removed from Massimo."""
+    session = async_get_clientsession(hass, verify_ssl=entry.data.get(CONF_VERIFY_SSL, True))
+    await async_remove_units(hass, entry, MassimoClient(session, entry.data[CONF_URL], entry.data.get(CONF_API_KEY)))
 
 
 async def async_remove_config_entry_device(

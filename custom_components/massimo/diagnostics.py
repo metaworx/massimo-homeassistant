@@ -1,6 +1,7 @@
 """Diagnostics of an entry, for a report of a problem: the entry without its
 key, what the server says of itself and of the key, and the Cubes counted,
-without their serials."""
+without their serials, and the heating units counted, without an entity's
+name or state."""
 
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: Massimo
         "me": coordinator.me,
         "connected": coordinator.last_update_success,
         "last_contact": coordinator.last_contact.isoformat() if coordinator.last_contact else None,
+        "units": coordinator.unit_exporter.diagnostics() if coordinator.unit_exporter else None,
         "cubes": [
             {
                 "connected": bool(cube.info.get("connected")),

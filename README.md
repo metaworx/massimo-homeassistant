@@ -107,6 +107,9 @@ beside Massimo's own web UI and apps.
     Home Assistant, and carries none of them.
     A page holds one version of the editor: with two Massimo servers of
     different versions, the first one a card loads is used.
+- **Heating units**: a boiler, a heat pump or any other heat source of
+  Home Assistant's shown and operated in Massimo, beside its rooms
+  ([Heating units](#heating-units), with Massimo 0.23).
 - **Re-authentication** when the key stops working, and **reconfiguration**:
   register again, or type another key.
 
@@ -181,6 +184,77 @@ Two repairs may appear under Settings → Repairs:
   restored on another machine.
   Accept this one in Massimo, under System settings → Integrations;
   until then, the calls made for users and automations are refused.
+
+## Heating units
+
+Massimo heats rooms; what makes the heat is often known to Home Assistant
+alone: a boiler, a heat pump, a solar controller, each through an
+integration of its own.
+A heating unit shows such a heat source in Massimo, beside the rooms,
+with the values you choose, and lets Massimo's users operate what you allow.
+It needs Massimo 0.23, and Home Assistant registered with it
+(a key typed by hand provides no unit).
+
+**Adding one:** on the Massimo entry, **Add heating unit**.
+
+1. Its name in Massimo, and the devices whose entities are suggested.
+   A heat source may be several devices, and any entity can be added.
+2. The entities. Each becomes a field of the unit, grouped by its device:
+
+   | Entity | In Massimo |
+   |--------|------------|
+   | sensor, binary sensor | a value to read: a number with its unit, a state, a date, a text, on or off |
+   | select, switch, number, date, text, and the helpers of those kinds | a value to read and to set |
+   | climate, water heater | several fields: the mode, the preset, the target and the measured temperature, what it does now |
+   | button | an action |
+
+3. The roles: which field is the operating mode, the fault, the outside
+   temperature and so on, so that Massimo can show it where it shows the
+   unit. None is needed, and each is given once.
+   Here you also tick the fields that Massimo's users may **not** set.
+4. The actions: beside the buttons, any service or script, with what it
+   acts on and the data it always gets.
+   A field of the service can be left to the person in Massimo, who fills
+   it in each time: a number, a selection of one option, a switch, a text
+   or a date.
+   Something a device cannot do in one step is best written as a script,
+   and the script added here.
+
+The unit can be changed at any time, on the entry, and stays the same unit
+in Massimo: its name there, who sees it and its history are kept.
+Removing it removes it from Massimo.
+
+**In Massimo** it is decided who sees a unit and who may operate it;
+Massimo's documentation says how
+([docs/api-v1.md](https://github.com/metaworx/massimo/blob/main/docs/api-v1.md), "Units").
+Names come from Home Assistant, in each of Massimo's languages that Home
+Assistant translates them in, and can be replaced in Massimo.
+A value set or an action started in Massimo is carried out by Home
+Assistant as an automation's call is, and Massimo is told whether the call
+succeeded, with the reason where it did not.
+The commands to a unit are carried out one after another.
+
+**What to know:**
+
+- A unit is unavailable in Massimo while none of its entities can be
+  reached, and after Home Assistant was stopped or the entry unloaded.
+- Massimo shows a unit as not connected, and refuses commands to it,
+  while Home Assistant does not answer: it expects a sign of life every
+  minute, which the integration sends. A Home Assistant that crashed or
+  lost its network shows so within a minute and a half.
+- A value that Home Assistant no longer knows, its entity unknown or out
+  of reach, is taken back in Massimo, until the entity has one again.
+- Massimo keeps at most 32 units of one Home Assistant, each of at most
+  200 fields and 20 actions; an action has at most 10 parameters, a
+  selection at most 50 options. A selection with more is shown as a text
+  and cannot be set.
+- A call that takes longer than a minute goes on in Home Assistant, but
+  Massimo has stopped waiting and shows the command as unanswered.
+
+Repairs under Settings → Repairs say what keeps a unit from Massimo:
+a Massimo older than 0.23 (noticed by itself once it is updated),
+a key typed by hand, and a unit that has nothing to show, is too large,
+is one too many, or that Massimo refused, with its reason.
 
 ## Development
 

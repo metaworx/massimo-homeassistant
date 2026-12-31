@@ -22,7 +22,7 @@ from custom_components.massimo.const import (
     DOMAIN,
 )
 
-from .conftest import INSTANCE, Server, http
+from .conftest import INSTANCE, Server, http, owner_http
 
 
 @pytest.fixture(autouse=True)
@@ -51,7 +51,7 @@ async def _decide(hass: HomeAssistant, server: Server, result: dict[str, Any], d
     assert result["progress_action"] == "register"
     request = _request(server, result["description_placeholders"]["code"])
     assert request["instance_id"] == INSTANCE and request["kind"] == "homeassistant"
-    http("POST", f"{server.url}/api/v1/integrations/{request['uuid']}/{decision}", server.owner, {})
+    owner_http("POST", f"{server.url}/api/v1/integrations/{request['uuid']}/{decision}", server.owner, {})
     await hass.async_block_till_done()
     return await hass.config_entries.flow.async_configure(result["flow_id"])
 

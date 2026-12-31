@@ -23,7 +23,7 @@ from custom_components.massimo.api import (
     on_behalf,
 )
 
-from .conftest import INSTANCE, Server, http, integration_users, register, rooms, thermostat_room
+from .conftest import INSTANCE, Server, http, integration_users, owner_http, register, rooms, thermostat_room
 
 # A Home Assistant user's id, as Home Assistant makes them.
 USER_ID = "fedcba9876543210fedcba9876543210"
@@ -106,7 +106,7 @@ async def test_registers_by_a_code(massimo_server: Server, socket_enabled: None)
         assert await client.collect_registration(request["id"], request["code"]) is None, "it waits"
         with pytest.raises(MassimoRegistrationGoneError):
             await client.collect_registration(request["id"], "WRONG0")
-        http("POST", f"{srv.url}/api/v1/integrations/{request['id']}/approve", srv.owner, {})
+        owner_http("POST", f"{srv.url}/api/v1/integrations/{request['id']}/approve", srv.owner, {})
         collected = await client.collect_registration(request["id"], request["code"])
         assert collected is not None and collected["key"]
         me = await MassimoClient(session, srv.url, collected["key"]).me()
