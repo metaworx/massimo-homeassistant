@@ -21,7 +21,7 @@ from custom_components.massimo.api import MassimoClient
 from custom_components.massimo.climate import RoomClimate, vacation_until
 from custom_components.massimo.const import DOMAIN
 
-from .conftest import Server, http, rooms
+from .conftest import Server, http, rooms, set_state
 from .test_entities import _entity, _setup, _unload, _until
 
 ECO, COMFORT = 15, 22  # the fixture's rooms
@@ -267,6 +267,60 @@ async def test_a_massimo_without_virtual_wall_thermostats(
     assert not hass.states.async_entity_ids("select")
     assert hass.states.async_entity_ids("sensor"), "the devices are there"
     assert "its rooms need a newer Massimo" in caplog.text
+    await _unload(hass, entry)
+
+
+async def test_the_valves_opening_is_the_heating_power(
+    hass: HomeAssistant, massimo_server: Server, socket_enabled: None
+) -> None:
+    """The attribute ``heating_power`` is the room's demand in percent, a
+    plain number: the widest open of the room's valves, 0 where all are
+    closed, and no attribute at all while no valve has reported, so that
+    an unknown demand is not read as none."""
+    entry = await _setup(hass, massimo_server)
+    room = _climate(hass, massimo_server, SCHLAFEN)
+    valves = [d["rf_address"] for d in _room(massimo_server, SCHLAFEN)["devices"] if "radiator" in d["type"]]
+    assert len(valves) == 3, "the fixture's room of three radiator thermostats"
+
+    def report(**fields: object):
+        return lambda: [set_state(massimo_server, rf, **fields) for rf in valves]
+
+    def power(value: object):
+        return lambda: _attr(hass, room, "heating_power") == value
+
+    try:
+        for rf, valve in zip(valves, (5, 40, 0), strict=True):
+            await hass.async_add_executor_job(lambda rf=rf, valve=valve: set_state(massimo_server, rf, valve_pct=valve))
+        await _until(hass, power(40), "the widest open valve")
+        assert type(_attr(hass, room, "heating_power")) in (int, float)
+        assert _attr(hass, room, "hvac_action") == HVACAction.HEATING
+
+        await hass.async_add_executor_job(report(valve_pct=0))
+        await _until(hass, power(0), "all valves closed")
+        assert _attr(hass, room, "hvac_action") == HVACAction.IDLE
+
+        await hass.async_add_executor_job(report(reported=False))
+        await _until(hass, lambda: "heating_power" not in hass.states.get(room).attributes, "no valve has reported")
+        assert _attr(hass, room, "hvac_action") is None
+        assert hass.states.get(room).state == "unavailable", "a room nothing is known of is not counted as idle"
+    finally:
+        await hass.async_add_executor_job(report(reported=True, valve_pct=0))
+    await _until(hass, power(0), "the valves report again")
+
+    # A room whose wall thermostat reports while its valves do not: there
+    # the room is known, and its demand is not.
+    living = _climate(hass, massimo_server, WOHNEN)
+    valves = [d["rf_address"] for d in _room(massimo_server, WOHNEN)["devices"] if "radiator" in d["type"]]
+    try:
+        await hass.async_add_executor_job(report(valve_pct=25))
+        await _until(hass, lambda: _attr(hass, living, "heating_power") == 25, "the room's valves")
+        await hass.async_add_executor_job(report(reported=False))
+        await _until(hass, lambda: "heating_power" not in hass.states.get(living).attributes, "no valve has reported")
+        assert hass.states.get(living).state not in ("unavailable", "unknown")
+        assert _attr(hass, living, "hvac_action") is None and _attr(hass, living, "current_temperature") is not None
+    finally:
+        await hass.async_add_executor_job(report(reported=True, valve_pct=0))
+    await _until(hass, lambda: _attr(hass, living, "heating_power") == 0, "the valves report again")
     await _unload(hass, entry)
 
 
