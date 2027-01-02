@@ -80,6 +80,9 @@ ATTR_ETAG = "etag"
 ATTR_SOURCE = "source"
 ATTR_DAYS = "days"
 ATTR_TO_DAYS = "to_days"
+# A room's demand in percent: the name under which tado reports it, and by
+# which integrations that steer a heat source read a thermostat's demand.
+ATTR_HEATING_POWER = "heating_power"
 ATTR_PROGRAM_TAG = "program_tag"
 ATTR_PROGRAM_CHANGED = "program_changed"
 
@@ -265,7 +268,13 @@ class RoomClimate(RoomEntity, ClimateEntity, RestoreEntity):
     @override
     def extra_state_attributes(self) -> dict[str, Any]:
         """Whether the thermostats agree, which devices measure the room, a
-        vacation's end, and whether radiograms are still on their way."""
+        vacation's end, whether radiograms are still on their way, and how
+        far the room's valves are open.
+
+        ``heating_power`` is the room's demand in percent, the widest open
+        of its valves, under the name other integrations read a
+        thermostat's demand by. It is left out while no valve has
+        reported: a missing demand is unknown, and 0 would say none."""
         state = self.state_data
         names = {}
         found = self.found
@@ -273,7 +282,8 @@ class RoomClimate(RoomEntity, ClimateEntity, RestoreEntity):
             names = {dev.get("rf_address"): dev.get("name") for dev in found[0].get("devices") or []}
         sources = (self.vwt.get("sources") or {}).get("actual_temp") or []
         cube = self.coordinator.data.cubes.get(self.cube_serial)
-        return {
+        valve = state.get("valve_pct")
+        return ({} if valve is None else {ATTR_HEATING_POWER: valve}) | {
             "consistent": state.get("consistent"),
             "temperature_sources": [names.get(rf, rf) for rf in sources],
             "vacation_until": state.get("until") if self._mode == "vacation" else None,

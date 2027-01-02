@@ -70,6 +70,10 @@ beside Massimo's own web UI and apps.
     mode they had.
     Every write goes through Massimo's queue to all thermostats of the room,
     and shows once they report it.
+    The attribute `heating_power` is the room's demand in percent: the
+    widest open of its valves, and absent while no valve has reported.
+    An integration that steers a heat source by its rooms' demand, such as
+    HeatNexus, reads it there.
   - **Massimo: Set vacation** (`massimo.set_vacation`) holds a room at a
     temperature until an end, rounded up to the half hour,
     then goes back to its week programme.
